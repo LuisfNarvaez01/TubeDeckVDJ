@@ -1,4 +1,6 @@
 import type { DeckId } from '../../shared/types';
+import { createKaraokeStage } from '../karaoke/deckStage';
+import type { KaraokeDeckStage } from '../karaoke/deckStage';
 
 export type CrossfaderCurve = 'equal-power' | 'linear' | 'scratch';
 export type EqBand = 'low' | 'mid' | 'high';
@@ -56,6 +58,8 @@ export function buildReverbImpulse(ctx: BaseAudioContext, seconds: number): Audi
 
 interface DeckChannelNodes {
   trimGain: GainNode;
+  /** Karaoke: vocal reduction and pitch shift (pass-through while off). */
+  karaoke: KaraokeDeckStage;
   autoGain: GainNode;
   autoGainValue: number;
   eqLow: BiquadFilterNode;
@@ -330,7 +334,9 @@ export class AudioDspEngine {
       trimGain.connect(keyAnalyser);
     }
 
-    trimGain.connect(autoGain);
+    const karaoke = createKaraokeStage(ctx);
+    trimGain.connect(karaoke.input);
+    karaoke.output.connect(autoGain);
     autoGain.connect(eqLow);
     eqLow.connect(eqMid);
     eqMid.connect(eqHigh);
@@ -446,6 +452,7 @@ export class AudioDspEngine {
 
     return {
       trimGain,
+      karaoke,
       autoGain,
       autoGainValue: 1,
       eqLow,
@@ -535,6 +542,24 @@ export class AudioDspEngine {
     d.keyShiftFilter.frequency.value = clamped > 0 ? 2200 + clamped * 220 : 420 + clamped * 30;
     d.keyShiftFilter.Q.value = 0.85;
     d.keyShiftFilter.gain.value = clamp(clamped * 0.65, -4, 4);
+  }
+
+  /** Karaoke: −4…+4 semitones without changing the tempo (0 = straight through). */
+  setKaraokePitch(deck: DeckId, semitones: number): Promise<void> {
+    return this.getDeckOrThrow(deck).karaoke.setPitch(semitones);
+  }
+
+  getKaraokePitch(deck: DeckId): number {
+    return this.getDeckOrThrow(deck).karaoke.getPitch();
+  }
+
+  /** Karaoke: cancel the centre band (the voice) of this deck. */
+  setVocalReduction(deck: DeckId, on: boolean): void {
+    this.getDeckOrThrow(deck).karaoke.setVocalReduction(on);
+  }
+
+  isVocalReduction(deck: DeckId): boolean {
+    return this.getDeckOrThrow(deck).karaoke.isVocalReduction();
   }
 
   getKeyShift(deck: DeckId): number {

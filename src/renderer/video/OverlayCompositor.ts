@@ -193,6 +193,9 @@ export class OverlayCompositor {
   /** "Reducir movimiento" (OS setting): fades only, no slide or moving bars. */
   private reducedMotion = false;
 
+  /** Extra cards drawn last (karaoke: lyrics, singers, reactions); returns true when it drew. */
+  private extraLayer: ((ctx: CanvasRenderingContext2D, nowMs: number, w: number, h: number) => boolean) | null = null;
+
   private marqueeOffsetPx = 0;
   private lastMarqueeTickMs: number | null = null;
 
@@ -210,6 +213,10 @@ export class OverlayCompositor {
   constructor(width = 1280, height = 720) {
     this.width = width;
     this.height = height;
+  }
+
+  setExtraLayer(layer: ((ctx: CanvasRenderingContext2D, nowMs: number, w: number, h: number) => boolean) | null): void {
+    this.extraLayer = layer;
   }
 
   getCanvas(): HTMLCanvasElement {
@@ -970,6 +977,7 @@ export class OverlayCompositor {
       drewAnything = true;
     }
 
+    if (this.extraLayer && this.extraLayer(ctx2d, nowMs, this.width, this.height)) drewAnything = true;
     return drewAnything;
   }
 }

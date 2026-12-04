@@ -13,6 +13,7 @@ import { DatabaseService } from './services/DatabaseService';
 import { DisplayWindowManager } from './services/DisplayWindowManager';
 import { HistoryAndCratesService } from './services/HistoryAndCratesService';
 import { LocalLibraryService } from './services/LocalLibraryService';
+import { createKaraokeModule, type KaraokeModule } from './services/karaoke/karaokeModule';
 import { createSongRequestsModule, type SongRequestsModule } from './services/songRequestsModule';
 import { LantifyAccountService } from './services/LantifyAccountService';
 import type { HostSocket } from './services/CloudMusicConnector';
@@ -252,7 +253,24 @@ app.whenReady().then(async () => {
     getSnapshot: () => taste.getSnapshot(),
     buildTasteProfile: (limit) => history.buildTasteProfile(limit)
   });
+  const karaoke: KaraokeModule = createKaraokeModule({
+    settings: db,
+    db,
+    fetcher: (url, init) => fetch(url, init),
+    resolveVideoId: (origin, externalId) => songRequestsModule?.hub.find(origin, externalId)?.chosenVideoId,
+    rejectRequest: (origin, externalId, reason) => {
+      const req = songRequestsModule?.hub.find(origin, externalId);
+      if (req && req.state !== 'played' && req.state !== 'rejected') void songRequestsModule?.hub.decide(req.id, { action: 'reject', reason });
+    },
+    onSnapshot: (snapshot) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC_CHANNELS.KARAOKE_SNAPSHOT, snapshot);
+    },
+    onReaction: (ev) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC_CHANNELS.KARAOKE_REACTION, ev);
+    }
+  });
   const songRequests = createSongRequestsModule({
+    karaoke: karaoke.service,
     // Node's fetch from the main process: the renderer's CSP stays closed to the internet.
     http: async (url, init) => {
       const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
@@ -334,6 +352,7 @@ app.whenReady().then(async () => {
     taste,
     recommender,
     songRequests,
+    karaoke,
     account,
     recordings,
     network,

@@ -68,6 +68,22 @@ export const GUEST_HTML = `<!doctype html>
   </section>
 
   <main id="main" hidden>
+    <section id="karaoke" class="karaoke" hidden>
+      <p id="k-now" class="k-now" aria-live="polite" hidden></p>
+      <div id="k-vote" class="panel k-vote" hidden>
+        <p id="k-vote-title" class="k-vote-title"></p>
+        <div id="k-vote-opts" class="k-opts"></div>
+        <p id="k-vote-done" class="muted small" aria-live="polite" hidden></p>
+      </div>
+      <div id="k-react" class="k-react" role="group" aria-label="Reacciones" hidden></div>
+      <button id="k-sing" class="ghost k-sing" type="button" hidden>Quiero cantar</button>
+      <div id="k-sing-box" class="panel k-sing-box" hidden>
+        <label for="k-name">Tu nombre en el escenario <span class="muted">(máximo 20)</span></label>
+        <input id="k-name" maxlength="20" autocomplete="off" placeholder="Ej. Ana">
+        <p class="muted small">Ahora busca la canción que quieres cantar y tócala.</p>
+        <button id="k-sing-cancel" class="ghost" type="button">Cancelar</button>
+      </div>
+    </section>
     <form id="search-form" class="search" role="search">
       <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" type="search" maxlength="120" placeholder="Busca artista o canción" aria-label="Buscar canción" enterkeyhint="search" autocomplete="off">
@@ -217,6 +233,18 @@ button:focus-visible,.result:focus-visible{outline:2px solid color-mix(in srgb,v
 .m-reason{font-size:12px;color:var(--muted);margin-top:4px}
 .hint{margin-top:22px;color:var(--muted);font-size:14px;line-height:1.5}
 .closed{text-align:center;color:var(--ink-2);margin-top:30px}
+.karaoke{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.k-now{padding:10px 14px;border-radius:var(--radius);background:linear-gradient(135deg,color-mix(in srgb,var(--accent-2) 22%,var(--surface)),var(--surface));border:1px solid var(--line);font-weight:650}
+.k-sing{width:100%}
+.k-sing-box{display:flex;flex-direction:column;gap:8px}
+.k-vote-title{font-weight:650;margin-bottom:10px}
+.k-opts{display:flex;gap:8px}
+.k-opts button{flex:1;min-height:52px;border:1px solid var(--line);border-radius:12px;background:var(--raised);color:var(--ink);font-size:17px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px}
+.k-opts button:disabled{opacity:.5}
+.k-react{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.k-react button{min-height:52px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:26px;line-height:1}
+.k-react button:disabled{opacity:.45}
+@media (prefers-reduced-motion:no-preference){.k-react button:active:not(:disabled){transform:scale(.92)}}
 .sheet{position:fixed;inset:0;z-index:20;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.7);padding:12px}
 .sheet[hidden]{display:none}
 .sheet-card{width:100%;max-width:520px;background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:6px;margin-bottom:env(safe-area-inset-bottom)}
@@ -345,6 +373,7 @@ export const GUEST_JS = `(function () {
       var nx = info.upNext;
       show($('next'), Boolean(nx && nx.title));
       if (nx && nx.title) $('next-text').textContent = nx.title + (nx.artist ? ' · ' + nx.artist : '');
+      renderKaraoke(info.karaoke);
       if (info.theme) applyTheme(info.theme);
       show($('closed'), false);
       setTimeout(function () { maybePromo(info.promo); }, 700);
@@ -372,7 +401,7 @@ export const GUEST_JS = `(function () {
     var my = ++seq;
     show($('results-wrap'), true); show($('empty'), false);
     $('results-state').textContent = 'Buscando…';
-    api('search?q=' + encodeURIComponent(q) + '&client=' + client).then(function (res) {
+    api('search?q=' + encodeURIComponent(singing && !/karaoke/i.test(q) ? q + ' karaoke' : q) + '&client=' + client).then(function (res) {
       if (my !== seq) return;
       var list = $('results'); list.textContent = '';
       var items = Array.isArray(res.items) ? res.items : [];
@@ -417,6 +446,7 @@ export const GUEST_JS = `(function () {
     $('sheet-channel').textContent = t.channel;
     $('sheet-for').textContent = seat && (seat.table || seat.name)
       ? 'Para ' + [tableLabel(seat.table), seat.name].filter(Boolean).join(' · ') : '';
+    $('sheet-send').textContent = singing ? 'Quiero cantar esta' : 'Pedir esta canción';
     show($('sheet'), true); $('sheet-send').focus();
   }
   function closeSheet() { show($('sheet'), false); picked = null; }
@@ -425,13 +455,21 @@ export const GUEST_JS = `(function () {
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('sheet').hidden) closeSheet(); });
   $('sheet-send').addEventListener('click', function () { if (picked) send({ videoId: picked.videoId, query: '' }, picked); });
 
+  function sendBody(what) {
+    var b = { client: client, table: seat ? seat.table : '', guest: seat ? seat.name : '', videoId: what.videoId, query: what.query || '' };
+    if (singing) b.singer = { name: $('k-name').value.trim().slice(0, 20), table: seat ? seat.table : '' };
+    return b;
+  }
   function send(what, track) {
+    if (singing && !$('k-name').value.trim()) { closeSheet(); setError('Escribe tu nombre para cantar.'); $('k-name').focus(); return; }
+    var wasSinging = singing;
     var btn = $('sheet-send'); btn.disabled = true; setError('');
     api('requests', {
       method: 'POST',
-      body: JSON.stringify({ client: client, table: seat ? seat.table : '', guest: seat ? seat.name : '', videoId: what.videoId, query: what.query || '' })
+      body: JSON.stringify(sendBody(what))
     }).then(function (v) {
       if (track && !v.thumbnailUrl) { v.thumbnailUrl = track.thumbnailUrl; v.title = v.title || track.title; }
+      if (wasSinging) { v.singer = true; singing = false; renderKaraoke(kInfo); }
       mine.push(v); mine = mine.slice(-6); store.set('mine', mine);
       closeSheet(); renderMine();
       $('q').value = ''; search('');
@@ -452,6 +490,12 @@ export const GUEST_JS = `(function () {
     }
     return LABEL[r.state] || '';
   }
+  function singerLabel(r) {
+    if (!r.singer || r.state === 'rejected' || r.state === 'played' || typeof r.position !== 'number') return '';
+    if (r.position === 0) return '\u00a1Te toca cantar!';
+    if (r.position === 1) return 'Eres el siguiente en cantar';
+    return 'Faltan ' + r.ahead + ' cantantes antes de ti';
+  }
   function renderMine() {
     var list = $('mine'); list.textContent = '';
     show($('mine-wrap'), mine.length > 0);
@@ -461,7 +505,7 @@ export const GUEST_JS = `(function () {
       li.appendChild(thumb(r.thumbnailUrl, 0));
       var tx = document.createElement('div'); tx.className = 'm-text';
       tx.appendChild(text('p', 'm-title', r.title || r.query));
-      tx.appendChild(text('span', 'chip', chipText(r)));
+      tx.appendChild(text('span', 'chip', singerLabel(r) || chipText(r)));
       if (r.state === 'rejected' && r.reason) tx.appendChild(text('p', 'm-reason', r.reason));
       li.appendChild(tx); list.appendChild(li);
     });
@@ -470,7 +514,7 @@ export const GUEST_JS = `(function () {
     mine.filter(function (r) { return r.state !== 'played' && r.state !== 'rejected'; }).forEach(function (r) {
       api('requests/' + r.id + '?client=' + client).then(function (v) {
         for (var i = 0; i < mine.length; i++) if (mine[i].id === v.id) {
-          mine[i] = Object.assign({}, mine[i], v, { thumbnailUrl: v.thumbnailUrl || mine[i].thumbnailUrl, title: v.title || mine[i].title });
+          mine[i] = Object.assign({}, mine[i], v, { position: typeof v.position === 'number' ? v.position : null, ahead: typeof v.ahead === 'number' ? v.ahead : null, thumbnailUrl: v.thumbnailUrl || mine[i].thumbnailUrl, title: v.title || mine[i].title });
         }
         store.set('mine', mine); renderMine();
       }).catch(function (err) {
@@ -544,6 +588,69 @@ export const GUEST_JS = `(function () {
       items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
     }
   });
+  // ---- karaoke (turnos, reacciones y votos; todo opcional según info.karaoke)
+  var kInfo = null, singing = false, kVoteKey = '', kReactBuilt = false;
+  var REACTIONS = [
+    ['clap', '\\uD83D\\uDC4F', 'Aplauso'], ['fire', '\\uD83D\\uDD25', 'Fuego'], ['heart', '\\u2764\\uFE0F', 'Coraz\\u00f3n'], ['mic', '\\uD83C\\uDFA4', 'Micr\\u00f3fono'],
+    ['hands', '\\uD83D\\uDE4C', 'Manos arriba'], ['star', '\\u2B50', 'Estrella'], ['party', '\\uD83C\\uDF89', 'Fiesta'], ['love', '\\uD83D\\uDE0D', 'Me encanta']
+  ];
+  function renderKaraoke(k) {
+    kInfo = k && typeof k === 'object' ? k : null;
+    show($('karaoke'), Boolean(kInfo));
+    if (!kInfo) { singing = false; return; }
+    if (kInfo.signup !== true) singing = false;
+    show($('k-sing'), kInfo.signup === true && !singing);
+    show($('k-sing-box'), singing);
+    var now = $('k-now');
+    var s = kInfo.singer;
+    now.textContent = s && s.name ? 'Ahora canta: ' + s.name + (s.table ? ' \\u00b7 ' + tableLabel(s.table) : '') : '';
+    show(now, Boolean(s && s.name));
+    var react = $('k-react');
+    if (kInfo.reactions === true && !kReactBuilt) {
+      kReactBuilt = true;
+      REACTIONS.forEach(function (r) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = r[1]; b.setAttribute('aria-label', r[2]);
+        b.addEventListener('click', function () {
+          b.disabled = true; setTimeout(function () { b.disabled = false; }, 2000);
+          api('react', { method: 'POST', body: JSON.stringify({ client: client, id: r[0] }) }).catch(function () {});
+        });
+        react.appendChild(b);
+      });
+    }
+    show(react, kInfo.reactions === true);
+    renderVote(kInfo.voting);
+  }
+  function renderVote(v) {
+    var box = $('k-vote');
+    if (!v || typeof v !== 'object' || (v.kind !== 'stars' && v.kind !== 'duel')) { show(box, false); return; }
+    var id = v.kind + ':' + v.endsAt;
+    show(box, true);
+    if (box.getAttribute('data-id') === id) return;
+    box.setAttribute('data-id', id);
+    var done = $('k-vote-done'); done.textContent = ''; show(done, false);
+    var opts = $('k-vote-opts'); opts.textContent = '';
+    $('k-vote-title').textContent = v.kind === 'stars' ? '\\u00bfQu\\u00e9 tal estuvo? Punt\\u00faa de 1 a 5' : '\\u00bfQui\\u00e9n gana el duelo?';
+    var already = store.get('voted', '') === id;
+    var choices = v.kind === 'stars' ? [1, 2, 3, 4, 5] : ['a', 'b'];
+    choices.forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button';
+      b.textContent = v.kind === 'stars' ? c + '\\u2605' : (c === 'a' ? v.a : v.b) || c.toUpperCase();
+      b.disabled = already;
+      b.addEventListener('click', function () {
+        Array.prototype.forEach.call(opts.children, function (x) { x.disabled = true; });
+        api('vote', { method: 'POST', body: JSON.stringify({ client: client, kind: v.kind, value: c }) })
+          .then(function () { store.set('voted', id); done.textContent = 'Gracias, tu voto qued\\u00f3.'; show(done, true); })
+          .catch(function (err) { if (err.status === 409) { store.set('voted', id); done.textContent = 'Tu voto ya estaba registrado.'; show(done, true); } else { done.textContent = err.message; show(done, true); Array.prototype.forEach.call(opts.children, function (x) { x.disabled = false; }); } });
+      });
+      opts.appendChild(b);
+    });
+    if (already) { done.textContent = 'Tu voto ya estaba registrado.'; show(done, true); }
+  }
+  $('k-sing').addEventListener('click', function () {
+    singing = true; $('k-name').value = (seat && seat.name ? seat.name : '').slice(0, 20);
+    renderKaraoke(kInfo); $('k-name').focus();
+  });
+  $('k-sing-cancel').addEventListener('click', function () { singing = false; renderKaraoke(kInfo); });
 
   renderSeat();
   renderMine();
@@ -551,4 +658,5 @@ export const GUEST_JS = `(function () {
   refreshMine();
   setInterval(refreshMine, 6000);
   setInterval(loadInfo, 20000);
+  setInterval(function () { if (kInfo) loadInfo(); }, 4000);
 })();`;

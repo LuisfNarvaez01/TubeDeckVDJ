@@ -8,6 +8,7 @@ import type { SongRequestMode, SongRequestsSnapshot, YouTubeTrack } from '../../
 import { CloudMusicConnector, type HostSocket, type MusicHttp } from './CloudMusicConnector';
 import { GuestGateway } from './GuestGateway';
 import { PromoService } from './PromoService';
+import type { KaraokeService } from './karaoke/KaraokeService';
 import { LocalRequestServer } from './LocalRequestServer';
 import { SongRequestsService, type SettingsStore } from './SongRequestsService';
 import type { TasteSnapshot } from './TasteFeedbackService';
@@ -20,6 +21,7 @@ export interface SongRequestsModuleDeps {
   search: (query: string) => Promise<YouTubeTrack[]>;
   getTasteSnapshot: () => Pick<TasteSnapshot, 'dislikedVideoIds' | 'blockedNames'>;
   onSnapshot: (snapshot: SongRequestsSnapshot) => void;
+  karaoke?: KaraokeService;
 }
 
 export interface SongRequestsModule {
@@ -55,11 +57,13 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     hub,
     search: deps.search,
     getTasteSnapshot: deps.getTasteSnapshot,
-    promos: new PromoService(deps.settings)
+    promos: new PromoService(deps.settings),
+    karaoke: deps.karaoke
   });
   const cloud = new CloudMusicConnector({
     hub,
     gateway,
+    karaoke: deps.karaoke,
     settings: deps.settings,
     http: deps.http,
     openSocket: deps.openSocket,
