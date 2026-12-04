@@ -439,7 +439,7 @@ export class CloudMusicConnector implements RequestConnector {
 
   /** Venue name, song on air and the next one for the page (on connect, song, queue and name changes). */
   private sendInfo(): void {
-    const info = this.deps.gateway.info();
+    const info = this.deps.gateway.info('cloud');
     this.sendRaw({ t: 'info', info });
   }
 

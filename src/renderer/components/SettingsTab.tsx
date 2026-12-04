@@ -21,6 +21,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { YouTubeAccountCard } from './YouTubeAccess';
 import { MediaCacheCard } from './MediaCacheCard';
 import { SongRequestsCard } from './SongRequestsCard';
+import { PromosSettings } from './PromosSettings';
 import { AccountCard, BoothCard, VenueBrandCard } from './SettingsAccount';
 
 interface SettingsTabProps {
@@ -280,6 +281,7 @@ export function SettingsTab({
               </div>
             </div>
             <MotionLevelSetting />
+            <PromosSettings />
           </Stack>
         ) : null}
 

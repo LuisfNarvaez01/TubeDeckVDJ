@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import type { GuestTrack, SongRequestOrigin, YouTubeTrack } from '../../shared/types';
 import { passesSongFilter } from './RecommendationEngine';
+import type { PromoService } from './PromoService';
 import type { SongRequestsService } from './SongRequestsService';
 import type { TasteSnapshot } from './TasteFeedbackService';
 
@@ -42,6 +43,7 @@ export interface GuestGatewayDeps {
   hub: SongRequestsService;
   search: (query: string) => Promise<YouTubeTrack[]>;
   getTasteSnapshot: () => Pick<TasteSnapshot, 'dislikedVideoIds' | 'blockedNames'>;
+  promos?: PromoService;
   now?: () => number;
 }
 
@@ -64,7 +66,8 @@ export class GuestGateway {
     this.now = deps.now ?? Date.now;
   }
 
-  info(): Record<string, unknown> {
+  /** `local` may carry a flyer; the cloud (default) only gets the generated card. */
+  info(origin: 'local' | 'cloud' = 'cloud'): Record<string, unknown> {
     const np = this.deps.hub.getNowPlaying();
     const next = this.deps.hub.getUpNext();
     const page = this.deps.hub.getPageSettings();
@@ -72,7 +75,8 @@ export class GuestGateway {
       venueName: page.venueName,
       accepting: this.deps.hub.getMode() !== 'off',
       nowPlaying: np ? { title: np.title, artist: np.artist } : null,
-      upNext: next ? { title: next.title, artist: next.artist } : null
+      upNext: next ? { title: next.title, artist: next.artist } : null,
+      promo: this.deps.promos?.active(origin) ?? null
     };
   }
 
@@ -152,6 +156,11 @@ export class GuestGateway {
   status(origin: SongRequestOrigin, externalId: string): GuestReply {
     const view = this.deps.hub.view(origin, externalId);
     return view ? { status: 200, body: { ...view } } : { status: 404, body: { error: 'Pedido no encontrado' } };
+  }
+
+  /** Flyer image for the venue WiFi page. */
+  promoImage(id: string): Buffer | null {
+    return this.deps.promos?.flyerJpeg(id) ?? null;
   }
 
   private remember(t: YouTubeTrack): void {

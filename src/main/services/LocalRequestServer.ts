@@ -211,7 +211,9 @@ export class LocalRequestServer implements RequestConnector {
       if (req.method === 'GET' && path === '/app.css') return this.send(res, 200, GUEST_CSS, 'text/css; charset=utf-8');
       if (!path.startsWith('/api/')) return this.reply(res, { status: 404, body: { error: 'No encontrado' } });
 
-      const key = req.headers['x-proyecta-key'];
+      // A flyer is an <img>, which cannot send headers: it carries the key in the query
+      const promoImg = /^\/api\/promo\/([a-z0-9]{6,24})\.jpg$/.exec(path);
+      const key = promoImg ? (req.headers['x-proyecta-key'] ?? url.searchParams.get('k')) : req.headers['x-proyecta-key'];
       if (typeof key !== 'string' || !safeEqual(key, this.stored.accessKey)) {
         return this.reply(res, {
           status: 403,
@@ -222,10 +224,24 @@ export class LocalRequestServer implements RequestConnector {
         return this.reply(res, { status: 503, body: { error: 'Los pedidos están cerrados en este momento.' } });
       }
       const gateway = this.deps.gateway;
+      if (req.method === 'GET' && promoImg) {
+        const jpeg = gateway.promoImage(promoImg[1]);
+        if (!jpeg) return this.reply(res, { status: 404, body: { error: 'No encontrado' } });
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Content-Length': jpeg.length,
+          'Content-Security-Policy': GUEST_PAGE_CSP,
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+          'Cache-Control': 'private, max-age=300'
+        });
+        res.end(jpeg);
+        return;
+      }
       const address = req.socket.remoteAddress ?? 'unknown';
 
       if (req.method === 'GET' && path === '/api/info') {
-        return this.reply(res, { status: 200, body: { ...gateway.info(), online: true, theme: null } });
+        return this.reply(res, { status: 200, body: { ...gateway.info('local'), online: true, theme: null } });
       }
       if (req.method === 'GET' && path === '/api/search') {
         return this.reply(res, await gateway.search(url.searchParams.get('q')));
