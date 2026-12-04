@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@fontsource-variable/figtree";
+@import "./motion.css";
 
 /* Design tokens: streaming-wall world, black + emerald (Deck A) and gold (Deck B). */
 @theme {

@@ -1,4 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
+import { MotionLevelSetting } from './MotionLevelSetting';
+import { SystemRequirementsSummary } from './SystemRequirementsSummary';
 import {
   RefreshCw,
   Download,
@@ -277,6 +279,7 @@ export function SettingsTab({
                   .join(' | ') || 'Detectando...'}
               </div>
             </div>
+            <MotionLevelSetting />
           </Stack>
         ) : null}
 
@@ -444,6 +447,7 @@ export function SettingsTab({
                 ) : null}
               </div>
             </div>
+            <SystemRequirementsSummary />
           </Stack>
         ) : null}
       </div>

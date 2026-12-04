@@ -181,7 +181,10 @@ export function JogWheel({
         </div>
 
         {/* Center album art spindle */}
-        <div className="relative z-10 flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-raised">
+        <div
+          data-spin={playing ? 'true' : 'false'}
+          className="px-disc relative z-10 flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-raised"
+        >
           {thumbnailUrl ? (
             <img
               src={thumbnailUrl}

@@ -46,7 +46,9 @@ import { DeckPanel } from './components/DeckPanel';
 import { HistoryAndCratesTab } from './components/HistoryAndCratesTab';
 import { InteractiveGuideModal } from './components/InteractiveGuideModal';
 import { TasteSetupModal } from './components/TasteSetupModal';
-import { BrandMark } from './components/ui/BrandMark';
+import { PulseBrandMark } from './components/ui/PulseBrandMark';
+import { publishBass } from './motion/motionLevel';
+import { useMotionSync } from './motion/useMotionSync';
 import { LocalLibraryTab } from './components/LocalLibraryTab';
 import { MixerCenter } from './components/MixerCenter';
 import { OverlayControls } from './components/OverlayControls';
@@ -414,6 +416,7 @@ export function App(): ReactElement {
     mq.addEventListener?.('change', apply);
     return () => mq.removeEventListener?.('change', apply);
   }, []);
+  useMotionSync(() => overlayCompRef.current);
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
 
@@ -1460,6 +1463,8 @@ export function App(): ReactElement {
               }
             : null;
 
+        overlayCompRef.current.setMotionInput(bands.low, !stDecks.A.track && !stDecks.B.track);
+        publishBass(bands.low);
         const ovCanvas = overlayCompRef.current.getCanvas();
         const ovCtx = ovCanvas.getContext('2d');
         if (ovCtx) {
@@ -2300,7 +2305,7 @@ export function App(): ReactElement {
       {/* Top Pro Hardware Obsidian Header Bar */}
       <header className="app-titlebar flex h-10 shrink-0 items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-surface px-3 text-xs">
         <div className="flex shrink-0 items-center gap-2">
-          <BrandMark className="h-5 w-5" />
+          <PulseBrandMark className="h-5 w-5" />
           <span className="text-[13px] font-bold tracking-tight text-ink">Proyecta</span>
           <span className="rounded border border-white/[0.06] bg-ground px-1.5 py-0.5 font-mono-tabular text-[10px] text-muted">
             v{__APP_VERSION__}

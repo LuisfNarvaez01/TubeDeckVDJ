@@ -203,7 +203,7 @@ export function DeckPanel({
 
   return (
     <section
-      className={`@container relative flex min-w-0 overflow-hidden rounded-xl border bg-surface transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      className={`px-press @container relative flex min-w-0 overflow-hidden rounded-xl border bg-surface transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         isStrip ? 'flex-row items-center gap-3 py-2 pl-3 pr-2.5' : 'flex-col gap-2 p-2.5'
       } ${
         onAir && showIdentity
@@ -456,6 +456,7 @@ export function DeckPanel({
         />
         {deck.loading ? (
           <div className="absolute inset-0 flex items-center justify-center rounded-md bg-black/80 text-xs font-medium text-ink-soft">
+            <span className="px-shimmer" aria-hidden="true" />
             Cargando stream en RAM...
           </div>
         ) : null}
