@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { getKaraokeController } from '../karaoke/KaraokeController';
 import type { OverlayCompositor } from '../video/OverlayCompositor';
 import { isMotionLevel, MOTION_SETTING_KEY, useMotionStore, type MotionLevel } from './motionLevel';
 
@@ -18,6 +19,8 @@ export function useMotionSync(getCompositor: () => OverlayCompositor): void {
     const apply = (level: MotionLevel): void => {
       document.documentElement.dataset.motion = level;
       getCompositor().setMotionLevel(level);
+      // karaoke follows the same resolved level (OS "reduce motion" already caps it)
+      getKaraokeController().layer.setReducedMotion(level !== 'completo');
     };
     apply(store.getState().level);
     const unsub = store.subscribe((s, prev) => {

@@ -35,7 +35,8 @@ export class PromoDriver {
       active: cfg.screenEnabled && cue !== null,
       everyMin: cfg.everyMin,
       remainingSec: ctx.remainingSec,
-      transitioning: ctx.transitioning
+      transitioning: ctx.transitioning,
+      busy: comp.isRequestBannerVisible(nowMs) || comp.isOsdVisible(nowMs)
     });
     comp.setPromoCue(visible ? cue : null, nowMs, flyer && flyerImg ? `f:${flyer.id}` : card ? `c:${card.title}|${card.detail}|${card.code ?? ''}` : '');
   }

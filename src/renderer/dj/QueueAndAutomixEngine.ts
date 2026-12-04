@@ -590,13 +590,20 @@ export class QueueAndAutomixEngine {
         insights,
         now: nowMs
       };
-      const best = pickBest(base, this.radioPool, this.random) ?? pickBest({ ...base, relaxRun: true }, this.radioPool, this.random);
+      let best = pickBest(base, this.radioPool, this.random) ?? pickBest({ ...base, relaxRun: true }, this.radioPool, this.random);
+      const cycleDone = (this.radioMissCount + 1) % seeds.length === 0;
+      // every seed gave nothing that fits: take the best of this pool without the run and artist-gap rules
+      if (!best && cycleDone) best = pickBest({ ...base, relaxRun: true, relaxArtist: true }, this.radioPool, this.random);
       if (!best) {
         // Nothing fits the genre steps right now: ask the radio again with another seed.
         this.radioPool = [];
         this.radioMissCount += 1;
-        this.lastRadioFetchMs = -Infinity;
-        if (this.radioMissCount % seeds.length === 0) callbacks.onRadioEmpty?.();
+        if (!cycleDone) this.lastRadioFetchMs = -Infinity;
+        else {
+          // full seed cycle with nothing: wait the cooldown before asking again
+          this.lastRadioFetchMs = nowMs;
+          callbacks.onRadioEmpty?.();
+        }
         return;
       }
       this.radioPool = this.radioPool.filter((t) => t.videoId !== best.track.videoId);

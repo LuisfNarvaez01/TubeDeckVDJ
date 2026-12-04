@@ -172,9 +172,10 @@ export class GuestGateway {
   }
 
   /** A singer's request carries the turn (`position` 1 = next, `ahead` = singers before). */
-  withTurn<T extends object>(origin: SongRequestOrigin, externalId: string, view: T): T & { position?: number | null; ahead?: number | null } {
+  withTurn<T extends object>(origin: SongRequestOrigin, externalId: string, view: T): T & { singer?: true; position?: number | null; ahead?: number | null } {
     const turn = this.deps.karaoke?.singerView(origin, externalId);
-    return turn ? { ...view, position: turn.position, ahead: turn.ahead } : view;
+    // `singer: true` lets the page keep the turn label after a reload
+    return turn ? { ...view, singer: true, position: turn.position, ahead: turn.ahead } : view;
   }
 
   /** Phone reaction (`POST api/react`). `clientKey` null = relay frame without device id. */

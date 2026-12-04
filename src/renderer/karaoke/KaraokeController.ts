@@ -208,6 +208,7 @@ export class KaraokeController {
     this.layer.setLyrics([]);
     this.lyricsFor = null;
     this.offsetMs = 0;
+    this.publishLyrics();
     if (onAir && this.snap.flags.lyrics && !titleHasBakedLyrics(onAir.title)) void this.loadLyrics(onAir);
   }
 
@@ -218,6 +219,11 @@ export class KaraokeController {
     this.lines = parseLrc(res.data.synced);
     this.offsetMs = res.data.offsetMs;
     this.layer.setLyrics(this.lines);
+    this.publishLyrics();
+  }
+
+  private publishLyrics(): void {
+    useKaraokeStore.getState().setLyricsInfo(this.lines.length > 0, this.offsetMs);
   }
 
   /** Lyrics offset of the song on air (±0.1 s steps; saved in the main process). */
@@ -231,6 +237,7 @@ export class KaraokeController {
     if (!this.lastVideoId || this.lines.length === 0) return;
     this.offsetMs = Math.max(-5000, Math.min(5000, this.offsetMs + deltaMs));
     void setRemote(this.lastVideoId, this.offsetMs);
+    this.publishLyrics();
   }
 
   private updateLyricTime(onAir: OnAir | null): void {

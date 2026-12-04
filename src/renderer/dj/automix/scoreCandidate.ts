@@ -27,6 +27,8 @@ export interface ScoreContext {
   now: number;
   /** True after the pool came back empty once: the run length rule is waived. */
   relaxRun?: boolean;
+  /** After a full cycle of radio seeds found nothing: the "same artist lately" rule is waived (quality and neighbour genre are not). */
+  relaxArtist?: boolean;
 }
 
 export interface Scored {
@@ -86,7 +88,7 @@ export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
   if (playedAt !== undefined && ctx.now - playedAt < SONG_REPEAT_MS) return no('repetida');
   const mine = new Set(artistsOf(track));
   for (const r of ctx.recent.slice(-ARTIST_GAP)) {
-    if (r.videoId === track.videoId || artistsOf(r).some((k) => mine.has(k))) return no('artista reciente');
+    if (r.videoId === track.videoId || (!ctx.relaxArtist && artistsOf(r).some((k) => mine.has(k)))) return no('artista reciente');
   }
 
   if (ctx.recent.length > 0) {

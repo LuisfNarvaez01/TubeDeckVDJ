@@ -15,7 +15,7 @@ import type {
   SongRequestOrigin
 } from '../../../shared/types';
 import type { SettingsStore } from '../SongRequestsService';
-import { cleanSingerName } from './profanityFilter';
+import { cleanSingerName, maskProfanity } from './profanityFilter';
 import { ReactionGate, isReactionId } from './reactions';
 import { VoteSession } from './VoteSession';
 
@@ -196,7 +196,7 @@ export class KaraokeService {
       origin: input.origin,
       externalId: input.externalId,
       name: name.name,
-      table: (input.table ?? '').slice(0, 40),
+      table: maskProfanity(String(input.table ?? '').replace(/[ -<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)),
       query: input.query.slice(0, 120),
       videoId: null,
       state: 'waiting',

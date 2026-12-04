@@ -31,7 +31,7 @@ function Switch({ checked, onChange, name }: { checked: boolean; onChange: (v: b
       aria-checked={checked}
       aria-label={name}
       onClick={() => onChange(!checked)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150 cursor-pointer ${checked ? 'bg-deck-a' : 'bg-white/15'}`}
+      className={`px-switch relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150 cursor-pointer ${checked ? 'bg-deck-a' : 'bg-white/15'}`}
     >
       <span
         className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-150 motion-reduce:transition-none ${checked ? 'translate-x-4' : ''}`}
@@ -162,30 +162,28 @@ export function PromosSettings(): ReactElement {
     if (!loaded) void load();
   }, [loaded, load]);
 
-  const update = (patch: Partial<PromosConfig>): void => void save({ ...config, ...patch });
-  const updateCard = (patch: Partial<PromoCardConfig>): void => update({ card: { ...config.card, ...patch } });
+  const update = (patch: Partial<PromosConfig>): void => void save((c) => ({ ...c, ...patch }));
+  const updateCard = (patch: Partial<PromoCardConfig>): void => void save((c) => ({ ...c, card: { ...c.card, ...patch } }));
 
   const addFlyers = async (files: FileList | null): Promise<void> => {
     setError(null);
     if (!files || files.length === 0) return;
-    let next = config.flyers;
+    const added: PromosConfig['flyers'] = [];
     for (const file of Array.from(files)) {
-      if (next.length >= MAX_FLYERS) {
+      if (usePromoStore.getState().config.flyers.length + added.length >= MAX_FLYERS) {
         setError(`Máximo ${MAX_FLYERS} flyers. Quita alguno para subir otro.`);
         break;
       }
       try {
         const dataUrl = await fileToFlyerDataUrl(file);
         if (dataUrl.length > 700_000) throw new Error('Esa imagen queda muy pesada. Prueba con otra.');
-        next = [
-          ...next,
-          { id: newFlyerId(), title: '', dataUrl, enabled: true, days: [], from: '00:00', to: '00:00' }
-        ];
+        added.push({ id: newFlyerId(), title: '', dataUrl, enabled: true, days: [], from: '00:00', to: '00:00' });
       } catch (e) {
         setError(e instanceof Error ? e.message : 'No se pudo leer la imagen.');
       }
     }
-    if (next !== config.flyers) update({ flyers: next });
+    // append to the latest list (other edits made during the awaits are kept)
+    if (added.length > 0) void save((c) => ({ ...c, flyers: [...c.flyers, ...added].slice(0, MAX_FLYERS) }));
     if (fileRef.current) fileRef.current.value = '';
   };
 

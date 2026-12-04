@@ -26,23 +26,51 @@ export class MicMonitor {
   private analyser: AnalyserNode | null = null;
   private buf = new Float32Array(2048);
 
-  async start(deviceId: string, md: Devices | undefined = navigator.mediaDevices): Promise<MicState> {
-    if (this.analyser) return 'ok';
+  private gen = 0;
+  private starting: Promise<MicState> | null = null;
+  private startingGen = 0;
+
+  start(deviceId: string, md: Devices | undefined = navigator.mediaDevices): Promise<MicState> {
+    if (this.analyser) return Promise.resolve('ok');
+    // Two simultaneous starts share one attempt (the first stream is never lost).
+    if (this.starting && this.startingGen === this.gen) return this.starting;
+    this.startingGen = this.gen;
+    const attempt: Promise<MicState> = this.open(deviceId, md).finally(() => {
+      if (this.starting === attempt) this.starting = null;
+    });
+    this.starting = attempt;
+    return attempt;
+  }
+
+  private async open(deviceId: string, md: Devices | undefined): Promise<MicState> {
+    const gen = this.gen;
     const present = await probeMic(md);
     if (present === 'none' || !md?.getUserMedia) return 'none';
+    let stream: MediaStream;
     try {
-      this.stream = await md.getUserMedia({
+      stream = await md.getUserMedia({
         audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         video: false
       });
     } catch (err) {
       return micFailureState(err);
     }
-    this.ctx = new AudioContext();
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    this.analyser = this.ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    src.connect(this.analyser);
+    // stop() arrived while waiting for the permission/device: release it right away.
+    if (gen !== this.gen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return 'unknown';
+    }
+    this.stream = stream;
+    try {
+      this.ctx = new AudioContext();
+      const src = this.ctx.createMediaStreamSource(stream);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 2048;
+      src.connect(this.analyser);
+    } catch {
+      this.stop();
+      return 'error';
+    }
     return 'ok';
   }
 
@@ -62,6 +90,7 @@ export class MicMonitor {
   }
 
   stop(): void {
+    this.gen += 1;
     this.stream?.getTracks().forEach((t) => t.stop());
     void this.ctx?.close().catch(() => undefined);
     this.stream = null;

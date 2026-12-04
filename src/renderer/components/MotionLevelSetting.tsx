@@ -16,13 +16,28 @@ export function MotionLevelSetting(): ReactElement {
         <Sparkles className="h-4 w-4 text-muted" />
         Animaciones
       </h3>
-      <div role="radiogroup" aria-label="Nivel de animaciones" className="grid grid-cols-3 gap-1">
+      <div
+        role="radiogroup"
+        aria-label="Nivel de animaciones"
+        className="grid grid-cols-3 gap-1"
+        onKeyDown={(e) => {
+          const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+          if (!step) return;
+          e.preventDefault();
+          const i = MOTION_LEVELS.findIndex((m) => m.id === level);
+          const next = MOTION_LEVELS[(i + step + MOTION_LEVELS.length) % MOTION_LEVELS.length];
+          chooseMotionLevel(next.id);
+          e.currentTarget.querySelector<HTMLButtonElement>(`[data-level="${next.id}"]`)?.focus();
+        }}
+      >
         {MOTION_LEVELS.map((m) => (
           <button
             key={m.id}
             type="button"
             role="radio"
             aria-checked={level === m.id}
+            data-level={m.id}
+            tabIndex={level === m.id ? 0 : -1}
             onClick={() => chooseMotionLevel(m.id)}
             className={`rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
               level === m.id

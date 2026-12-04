@@ -159,27 +159,25 @@ export function KaraokeSettings(): ReactElement {
 /** ±0,1 s to line the lyrics up with the song on air; saved per song. */
 function LyricsOffset(): ReactElement {
   const ctl = getKaraokeController();
-  const [, force] = useState(0);
+  const { has, offsetMs: off } = useKaraokeStore((s) => s.lyrics);
   const nudge = (ms: number): void => {
     const api = window.tubedeckAPI;
     if (!api?.setKaraokeLyricsOffset) return;
     ctl.nudgeOffset(ms, api.setKaraokeLyricsOffset);
-    force((n) => n + 1);
   };
-  const off = ctl.getOffsetMs();
   return (
     <div className="flex flex-wrap items-center gap-2 rounded border border-white/[0.06] bg-raised/50 px-2 py-1.5">
       <span className="font-medium text-ink">Desfase de la letra</span>
-      <button type="button" className={controlBtn} aria-label="Adelantar la letra 0,1 segundos" disabled={!ctl.hasLyrics()} onClick={() => nudge(100)}>
+      <button type="button" className={controlBtn} aria-label="Adelantar la letra 0,1 segundos" disabled={!has} onClick={() => nudge(100)}>
         <Plus className="h-3 w-3" />
       </button>
       <span className="w-20 text-center font-mono-tabular text-ink" aria-live="polite">
         {(off / 1000).toFixed(1).replace('.', ',')} s
       </span>
-      <button type="button" className={controlBtn} aria-label="Atrasar la letra 0,1 segundos" disabled={!ctl.hasLyrics()} onClick={() => nudge(-100)}>
+      <button type="button" className={controlBtn} aria-label="Atrasar la letra 0,1 segundos" disabled={!has} onClick={() => nudge(-100)}>
         <Minus className="h-3 w-3" />
       </button>
-      <span className="text-[11px] text-muted">{ctl.hasLyrics() ? 'Para la canción que suena ahora.' : 'Se activa cuando suena una canción con letra.'}</span>
+      <span className="text-[11px] text-muted">{has ? 'Para la canción que suena ahora.' : 'Se activa cuando suena una canción con letra.'}</span>
     </div>
   );
 }

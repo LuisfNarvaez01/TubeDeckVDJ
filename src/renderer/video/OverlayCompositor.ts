@@ -483,6 +483,12 @@ export class OverlayCompositor {
     return Boolean(this.requestBannerText) && t >= 0 && t <= this.requestBannerDurationMs;
   }
 
+  /** True while the song-title OSD card is up (the promo waits for it). */
+  isOsdVisible(nowMs: number): boolean {
+    const t = nowMs - this.osdTriggeredAtMs;
+    return this.config.osd.enabled && Boolean(this.osdTitle) && t >= 0 && t <= this.config.osd.durationMs;
+  }
+
   /** Soft cyan/pink glow along the top and bottom edges that follows the bass, kept at low opacity. */
   private renderBassGlow(ctx2d: CanvasRenderingContext2D): boolean {
     const alpha = glowAlpha(this.bassSmooth);
@@ -821,14 +827,16 @@ export class OverlayCompositor {
     }
 
     // 4c. Venue promo: left edge, vertically centred (clear of the QR corners, the OSD and the marquee)
-    const promoA = this.promoOpacity(nowMs);
+    let promoA = this.promoOpacity(nowMs);
+    // motion off: the promo appears and leaves without a fade
+    if (level === 'apagado' && this.promo) promoA = this.promoEndedMs === null || nowMs < this.promoEndedMs ? 1 : 0;
     if (this.promo && promoA > 0) {
       const t = Math.max(0, nowMs - this.promoStartedMs);
       const ease = 1 - Math.pow(1 - Math.min(1, t / 450), 3);
-      const slide = this.reducedMotion ? 0 : (1 - ease) * 36;
+      const slide = this.reducedMotion || level !== 'completo' ? 0 : (1 - ease) * 36;
       const cy = this.height / 2;
       if ('card' in this.promo) drawPromoCard(ctx2d, this.promo.card, 40, cy, promoA, slide);
-      else drawPromoFlyer(ctx2d, this.promo.flyer, 40, cy, this.width * 0.3, this.height * 0.62, promoA, slide);
+      else drawPromoFlyer(ctx2d, this.promo.flyer, 40, cy, this.width * 0.3, this.height * 0.5, promoA, slide);
       drewAnything = true;
     }
 

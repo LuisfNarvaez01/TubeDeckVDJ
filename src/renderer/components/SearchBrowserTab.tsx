@@ -354,7 +354,7 @@ export function SearchBrowserTab({
       ) : null}
 
       {playlist ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] bg-raised px-3 py-2">
+        <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] bg-raised px-3 py-2">
           <ListPlus className="h-4 w-4 shrink-0 text-muted" />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-ink">

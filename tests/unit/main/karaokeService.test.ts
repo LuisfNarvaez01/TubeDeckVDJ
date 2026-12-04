@@ -109,6 +109,15 @@ describe('singers, no-mic fallback and duel', () => {
     expect(sign(svc, 'Ana', 'r1')).toMatchObject({ ok: true });
   });
 
+  it('masks and cleans the table text', () => {
+    const { svc } = setup();
+    svc.setFlags({ singers: true });
+    const r = svc.registerSinger({ origin: 'cloud', externalId: 'r9', name: 'Ana', table: 'Puta <b>7</b>', query: 'q' });
+    expect(r).toMatchObject({ ok: true });
+    const t = (r as { singer: { table: string } }).singer.table;
+    expect(t).not.toMatch(/[<>]|puta/i);
+  });
+
   it('shows the turn: position 1 = next, ahead counts singers before', () => {
     const { svc } = setup();
     svc.setFlags({ singers: true });

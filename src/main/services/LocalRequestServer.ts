@@ -267,7 +267,8 @@ export class LocalRequestServer implements RequestConnector {
           body = null;
         }
         if (body === null || typeof body !== 'object') return this.reply(res, { status: 400, body: { error: 'Datos no válidos' } });
-        const key = clientKeyOf(address, (body as { client?: unknown }).client);
+        // votes and reactions: the phone's own LAN address is the key (the page id is chosen by the caller)
+        const key = clientKeyOf(address, '');
         return this.reply(res, path === '/api/react' ? gateway.react(key, body) : gateway.vote(key, body));
       }
       const m = /^\/api\/requests\/([a-f0-9]{32})$/.exec(path);

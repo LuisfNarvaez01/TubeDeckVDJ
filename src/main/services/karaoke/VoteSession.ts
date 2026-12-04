@@ -1,6 +1,7 @@
 export type VoteKind = 'stars' | 'duel';
 export type VoteVerdict = 'ok' | 'closed' | 'invalid' | 'duplicate';
 const ANON_MAX = 300;
+const VOTERS_MAX = 2000;
 
 /** One open vote. One vote per device; frames without a device id are capped overall. */
 export class VoteSession {
@@ -23,7 +24,7 @@ export class VoteSession {
       if (this.anonymous >= ANON_MAX) return 'duplicate';
       this.anonymous += 1;
     } else {
-      if (this.voters.has(clientKey)) return 'duplicate';
+      if (this.voters.has(clientKey) || this.voters.size >= VOTERS_MAX) return 'duplicate';
       this.voters.add(clientKey);
     }
     this.counts.set(v, (this.counts.get(v) ?? 0) + 1);

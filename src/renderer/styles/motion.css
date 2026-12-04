@@ -42,10 +42,10 @@ html[data-motion="completo"] .px-resolving::after {
 }
 
 /* Deck buttons: a small press */
-html:not([data-motion="apagado"]) .px-press button:not(:disabled) {
+html[data-motion="completo"] .px-press button:not(:disabled) {
   transition: transform 90ms ease-out;
 }
-html:not([data-motion="apagado"]) .px-press button:not(:disabled):active {
+html[data-motion="completo"] .px-press button:not(:disabled):active {
   transform: scale(0.94);
 }
 
@@ -54,4 +54,10 @@ html[data-motion="apagado"] .px-shimmer::before,
 html[data-motion="apagado"] .px-queue-item,
 html[data-motion="apagado"] .px-resolving::after {
   animation: none !important;
+}
+
+/* Switches (settings) stop sliding when motion is off */
+html[data-motion="apagado"] .px-switch,
+html[data-motion="apagado"] .px-switch > span {
+  transition: none !important;
 }

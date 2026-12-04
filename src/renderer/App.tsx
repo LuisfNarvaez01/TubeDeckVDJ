@@ -424,18 +424,6 @@ export function App(): ReactElement {
   useEffect(() => {
     void usePromoStore.getState().load();
   }, []);
-  // "Reducir movimiento" in Windows: the Screen 2 cues fade without sliding
-  useEffect(() => {
-    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-    if (!mq) return;
-    const apply = (): void => {
-      overlayCompRef.current.setReducedMotion(mq.matches);
-      getKaraokeController().layer.setReducedMotion(mq.matches);
-    };
-    apply();
-    mq.addEventListener?.('change', apply);
-    return () => mq.removeEventListener?.('change', apply);
-  }, []);
   useMotionSync(() => overlayCompRef.current);
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);

@@ -18,6 +18,9 @@ interface KaraokeStore {
   snapshot: KaraokeSnapshot;
   /** Microphone check done in this window ('unknown' until scoring needs it). */
   micState: 'unknown' | 'ok' | 'none' | 'denied' | 'error';
+  /** Lyrics of the song on air: found or not, and the saved offset (the settings card reads it). */
+  lyrics: { has: boolean; offsetMs: number };
+  setLyricsInfo: (has: boolean, offsetMs: number) => void;
   setSnapshot: (s: KaraokeSnapshot) => void;
   setMicState: (m: KaraokeStore['micState']) => void;
 }
@@ -25,6 +28,8 @@ interface KaraokeStore {
 export const useKaraokeStore = create<KaraokeStore>((set) => ({
   snapshot: INITIAL_KARAOKE,
   micState: 'unknown',
+  lyrics: { has: false, offsetMs: 0 },
+  setLyricsInfo: (has, offsetMs) => set({ lyrics: { has, offsetMs } }),
   setSnapshot: (snapshot) => set({ snapshot }),
   setMicState: (micState) => set({ micState })
 }));

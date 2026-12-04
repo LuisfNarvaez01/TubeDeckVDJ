@@ -16,6 +16,8 @@ export interface PromoRotationInput {
   /** Seconds left in the song on air; null when unknown (then it only waits for the timer). */
   remainingSec: number | null;
   transitioning: boolean;
+  /** The request banner or the song OSD is on screen: a promo does not start over them. */
+  busy?: boolean;
 }
 
 /**
@@ -38,6 +40,7 @@ export class PromoRotation {
     }
     const guardOk =
       !input.transitioning &&
+      !input.busy &&
       (input.remainingSec === null || input.remainingSec > PROMO_END_GUARD_SEC);
     if (this.shownAtMs !== null) {
       const over = nowMs - this.shownAtMs >= PROMO_SHOW_MS;

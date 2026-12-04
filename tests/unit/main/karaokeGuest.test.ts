@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CloudMusicConnector } from '../../../src/main/services/CloudMusicConnector';
 import { GuestGateway } from '../../../src/main/services/GuestGateway';
 import { KaraokeService } from '../../../src/main/services/karaoke/KaraokeService';
@@ -55,10 +55,10 @@ describe('GuestGateway with karaoke', () => {
     expect(bad.status).toBe(400);
     const ok = await gateway.request('cloud', { client: CLIENT, query: 'bichota', singer: { name: 'Ana', table: '4' } }, 'k1');
     expect(ok.status).toBe(201);
-    expect(ok.body).toMatchObject({ position: 1, ahead: 0 });
+    expect(ok.body).toMatchObject({ singer: true, position: 1, ahead: 0 });
     expect(hub.getRequests()[0].query).toBe('bichota karaoke');
     const st = gateway.status('cloud', (ok.body as { id: string }).id);
-    expect(st.body).toMatchObject({ position: 1, ahead: 0 });
+    expect(st.body).toMatchObject({ singer: true, position: 1, ahead: 0 });
   });
 
   it('names in the table field of normal requests are masked before reaching the screen', async () => {
@@ -90,6 +90,21 @@ describe('LAN endpoints /api/react and /api/vote', () => {
     expect((await post('/api/react', { client: CLIENT, id: 'texto libre' })).status).toBe(400);
     expect((await post('/api/react', { client: CLIENT, id: 'fire' })).status).toBe(200);
     expect((await post('/api/react', { client: CLIENT, id: 'heart' })).status).toBe(429);
+  });
+
+  it('react and vote are keyed by IP: a new client id does not skip the pause or vote again', async () => {
+    const { post, karaoke } = await lan();
+    karaoke.setFlags({ reactions: true, singers: true, scoring: true });
+    expect((await post('/api/react', { client: CLIENT, id: 'fire' })).status).toBe(200);
+    expect((await post('/api/react', { client: 'other-client-bbbbbbbb', id: 'fire' })).status).toBe(429);
+    karaoke.setNoMic(true);
+    karaoke.registerSinger({ origin: 'local', externalId: 'x2', name: 'Ana', query: 'q' });
+    const id = karaoke.snapshot().singers[0].id;
+    karaoke.act({ type: 'start', id });
+    karaoke.act({ type: 'finish', id, score: null });
+    expect((await post('/api/vote', { client: CLIENT, kind: 'stars', value: 4 })).status).toBe(200);
+    expect((await post('/api/vote', { client: 'other-client-cccccccc', kind: 'stars', value: 5 })).status).toBe(409);
+    karaoke.dispose();
   });
 
   it('vote: 409 without a vote, 400 bad value, one vote per phone', async () => {
@@ -141,6 +156,35 @@ describe('CloudMusicConnector karaoke frames', () => {
     s.push({ t: 'vote', kind: 'stars', value: 5 }); // nothing open: ignored
     await flush();
     expect(karaoke.snapshot().voting).toBeNull();
+  });
+
+  it('uses the hashed client key of a react frame (a second frame of the same phone is rate-limited)', async () => {
+    const { hub, gateway, karaoke, settings } = build();
+    const sockets: FakeSocket[] = [];
+    const { http } = fakeCloud(() => ({ status: 201, body: { venueId: 'ab12cd34', hostSecret: 'secret-secret-secret-123' } }));
+    const cloud = new CloudMusicConnector({
+      hub, gateway, karaoke, settings, http,
+      openSocket: (u) => {
+        const s = new FakeSocket(u);
+        sockets.push(s);
+        return s;
+      },
+      setTimer: () => 0,
+      clearTimer: () => undefined
+    });
+    await cloud.register();
+    hub.setMode('cloud');
+    cloud.setActive(true);
+    await flush();
+    const s = sockets.at(-1)!;
+    s.open();
+    s.push({ t: 'ready', v: 1, chat: [] });
+    karaoke.setFlags({ reactions: true });
+    const spy = vi.spyOn(gateway, 'react');
+    s.push({ t: 'react', id: 'fire', client: 'abcdef0123456789' });
+    s.push({ t: 'react', id: 'fire' });
+    await flush();
+    expect(spy.mock.calls.map((c) => c[0])).toEqual(['abcdef0123456789', null]);
   });
 });
 
