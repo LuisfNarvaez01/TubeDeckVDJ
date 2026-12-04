@@ -83,7 +83,7 @@ Proyecta abre con la cuenta del negocio. La licencia es la misma JWS Ed25519 del
 
 | Método y ruta | Cuerpo | Respuesta |
 |---|---|---|
-| `POST /v1/auth/login` | `{ app: 'proyecta', tenantCode, username, password, device: { fingerprint, name } }` | `200 { license, user, tenant }`. `402 PLAN_FEATURE_REQUIRED` sin la función `proyecta`. |
+| `POST /v1/auth/login` | `{ app: 'proyecta', tenantCode?, username, password, device: { fingerprint, name } }` | `200 { license, user, tenant }`. `402 PLAN_FEATURE_REQUIRED` sin la función `proyecta`. `tenantCode` es opcional: sin él se busca el usuario en todos los negocios; si el mismo usuario existe en varios, `409 CLOUD_TENANT_REQUIRED { businesses: [{ code, name }] }` y Proyecta pide elegir y reintenta con `tenantCode`. |
 | `POST /v1/proyecta/handoff` | `Authorization: Bearer <licencia del POS>`, `{ device }` | `200 { license, user, tenant }` — entrada automática desde el POS del mismo equipo. |
 | `POST http://127.0.0.1:5000/api/cloud/proyecta-handoff` | `{ device }` | El servidor local del POS (solo desde el mismo equipo, sin `Origin`) usa su licencia más reciente y llama a `/v1/proyecta/handoff`. |
 | `GET /v1/plans?product=proyecta` | — | Planes solo de Proyecta (sin `product`: los del POS, como antes). |
@@ -96,9 +96,11 @@ Base: `https://musica.lantifypos.com/<venueId>` (la página) y `https://api.lant
 
 | Método y ruta | Cuerpo | Respuesta |
 |---|---|---|
-| `GET …/api/info` | — | `{ venueName, online, accepting, nowPlaying: { title, artist } \| null, upNext: { title, artist } \| null, theme: Theme \| null }` |
+| `GET …/api/info` | — | `{ venueName, online, accepting, nowPlaying: { title, artist } \| null, upNext: { title, artist } \| null, promo: PromoCard \| null, karaoke: Karaoke \| null, theme: Theme \| null }` (`promo` y `karaoke`, 3.8.0: `null` si el PC no los manda o está desconectado) |
 | `GET …/api/search?q=` | — | `{ items: GuestTrack[] }` (máx. 12, ya filtrados: 90–600 s, sin basura). `503` si el DJ no está conectado. |
-| `POST …/api/requests` | `{ client, table?, guest?, videoId?, query? }` | `201 GuestRequestView` · `429 { error }` límite · `400 { error }` |
+| `POST …/api/requests` | `{ client, table?, guest?, videoId?, query?, singer? }` | `201 GuestRequestView` · `429 { error }` límite · `400 { error }`. `singer: { name, table? }` (3.8.0) = turno para cantar: es el pedido normal más el cantante (`name` ≤ 20, `table` ≤ 40); sin nombre válido se ignora. |
+| `POST …/api/react` | `{ client, id }` (3.8.0) | `202 { ok }` · `400` id fuera de la lista o `client` inválido · `409` si `info.karaoke.reactions` no es `true` · `429` más de 1 cada 2 s por dispositivo · `503` sin DJ |
+| `POST …/api/vote` | `{ client, kind, value }` (3.8.0) | `202 { ok }` · `400` valor inválido o `kind` distinto al de la votación · `409` sin votación abierta o ya votó en esa votación · `503` sin DJ |
 | `GET …/api/requests/:id?client=` | — | `GuestRequestView` (del caché del objeto, no despierta a Proyecta) |
 
 - `client`: id aleatorio que la página guarda en el celular (`localStorage`), 16–64 caracteres. Junto con un hash de la IP lo usa Proyecta para los límites (1 pedido cada 30 s, 3 abiertos).
@@ -111,8 +113,15 @@ type GuestRequestView = {
   id: string; state: 'searching' | 'pending' | 'queued' | 'playing' | 'played' | 'rejected';
   query: string; title?: string; artist?: string; thumbnailUrl?: string;
   reason?: string;          // texto para el cliente si fue rechazado
-  position?: number;        // puesto en la cola cuando está "queued"
+  position?: number | null; // puesto en la cola cuando está "queued" (1 = la siguiente); null = sin puesto (3.8.0)
+  ahead?: number | null;    // cuántas canciones suenan antes que esta (3.8.0)
+  singer?: true;            // el pedido es un turno de karaoke (3.8.0); position 0 = está cantando
 };
+// 3.8.0 (todo opcional: una nube vieja o un Proyecta viejo lo ignoran)
+type PromoCard = { kind: 'card'; type: '2x1' | 'percent' | 'coupon' | 'happyhour' | 'text'; title: string /* ≤60 */; detail: string /* ≤140 */; code?: string /* ≤24 */; until?: string /* ISO */; accent?: string /* #rrggbb */ };
+type Singer = { name: string /* ≤20 */; table?: string };
+type Karaoke = { signup: boolean; reactions: boolean; singer: Singer | null; nextSinger: Singer | null; voting: { kind: 'stars' | 'duel'; endsAt: number /* ms epoch */; a?: string; b?: string } | null };
+// Reacciones: clap | fire | heart | mic | hands | star | party | love
 type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: string; at: string };
 ```
 
@@ -124,13 +133,15 @@ type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: strin
 |---|---|---|
 | objeto → PC | `{ t:'ready', chat: ChatMessage[], autopilot: AutopilotRules }` | tras autenticar; últimos 50 mensajes y el piloto automático vigente |
 | objeto → PC | `{ t:'req', rid, op:'search', q }` | búsqueda del cliente (responder en ≤ 8 s) |
-| objeto → PC | `{ t:'req', rid, op:'request', body, clientKey }` | pedido nuevo; `clientKey` = sha256(ip + client) |
+| objeto → PC | `{ t:'req', rid, op:'request', body, clientKey }` | pedido nuevo; `clientKey` = sha256(ip + client). Desde 3.8.0 `body` puede traer `singer: { name, table? }` (turno para cantar) y la respuesta `201` el mismo `GuestRequestView` con `position` / `ahead` |
+| objeto → PC | `{ t:'react', id, client? }` | (3.8.0) reacción de un huésped; `id` ∈ `clap\|fire\|heart\|mic\|hands\|star\|party\|love`. La nube descarta ids fuera de la lista y aplica 1 cada 2 s por dispositivo; solo llega con `info.karaoke.reactions === true`. Campo opcional `client`: clave opaca del dispositivo (SHA-256 hex del identificador de la nube, 24 caracteres como máximo) para que el PC limite por dispositivo en vez de usar cubos anónimos; si falta, el PC usa el cubo anónimo. Sin respuesta |
+| objeto → PC | `{ t:'vote', kind, value, client? }` | (3.8.0) voto de un huésped: `stars` con `value` 1–5 o `duel` con `'a'\|'b'`. Solo mientras `info.karaoke.voting` esté abierto (`endsAt` futuro y mismo `kind`); un voto por dispositivo en cada votación (la identifica `kind` + `endsAt`). Campo opcional `client`: clave opaca del dispositivo (SHA-256 hex del identificador de la nube, 24 caracteres como máximo) para que el PC limite por dispositivo en vez de usar cubos anónimos; si falta, el PC usa el cubo anónimo. La nube además limita por IP pública (120 eventos/min y 40 votos por votación). Sin respuesta |
 | objeto → PC | `{ t:'chat', msg: ChatMessage }` | mensaje del POS |
 | objeto → PC | `{ t:'decide', id, action: 'approve' \| 'reject', by }` | la caja decidió un pedido (solo sin DJ). `id` = id del pedido en el relevo |
 | objeto → PC | `{ t:'autopilot', rules: AutopilotRules }` | la caja cambió el piloto automático |
 | PC → objeto | `{ t:'res', rid, status, body }` | respuesta (`status` HTTP que verá el cliente) |
-| PC → objeto | `{ t:'view', view: GuestRequestView }` | estado nuevo de un pedido (caché para `GET requests/:id`) |
-| PC → objeto | `{ t:'info', info: { venueName, accepting, nowPlaying, upNext? } }` | cada cambio de canción, de la que sigue o de nombre. `upNext` (26 nov 2026) es la siguiente canción de la cola (`{ title, artist }` o `null`); un PC viejo que no la manda queda en `null` |
+| PC → objeto | `{ t:'view', view: GuestRequestView }` | estado nuevo de un pedido (caché para `GET requests/:id`); desde 3.8.0 puede traer `position` y `ahead` (número o `null`) |
+| PC → objeto | `{ t:'info', info: { venueName, accepting, nowPlaying, upNext?, promo?, karaoke? } }` | cada cambio de canción, de la que sigue o de nombre. `upNext` (26 nov 2026) es la siguiente canción de la cola (`{ title, artist }` o `null`); un PC viejo que no la manda queda en `null`. `promo` y `karaoke` (3.8.0, `PromoCard` / `Karaoke`, ver arriba) también son opcionales y se limpian al guardar. En la nube **solo** viaja la tarjeta (`kind:'card'`): un flyer o cualquier imagen / URL de imagen / `data:` se descarta entero (`promo` queda `null`). El flyer con imagen solo existe en la LAN (`info.promo = { kind:'flyer', id, title? }`, `/api/promo/:id.jpg`) |
 | PC → objeto | `{ t:'chat', text }` | mensaje del DJ (el objeto le pone id, `from:'dj'`, hora y lo guarda) |
 | PC → objeto | `{ t:'desk', desk: { djPresent, pending } }` | solo vinculado a un negocio, cuando cambia. Con DJ, `pending: []` |
 | PC → objeto | `{ t:'alert', alert: { kind, text } }` | una canción no cargó o se saltó; el objeto la guarda solo sin DJ |
@@ -145,7 +156,7 @@ Cerrar con `4003` = secreto inválido (Proyecta muestra "Vincula de nuevo"). El 
 - **Buscador** tipo YouTube: resultados con miniatura, título, canal y duración; el cliente elige el video exacto. Si no aparece, "Pedir por nombre".
 - **Tema**: si `info.theme` existe (local de Lantify POS) usa `primary`/`accent` y el logo del negocio; si no, el tema de Proyecta (negro, acentos cian/magenta).
 - **Barra de Proyecta** (`<nav class="pnav">`): marca de Proyecta, "by Lantify" y un hueco `<!--nav-extra-->` donde el Worker pone el botón de la carta.
-- **Ahora y lo que sigue**: la tarjeta "Sonando" muestra `nowPlaying` y, debajo, "Sigue: <título> · <artista>" con `upNext` cuando no es `null` (pendiente en Proyecta: la página y la proyección "A continuación").
+- **Ahora y lo que sigue**: la tarjeta "Sonando" muestra `nowPlaying` y, debajo, "Sigue: <título> · <artista>" con `upNext` cuando no es `null`.
 - En un local de Lantify POS, la página del negocio (`/m/<slug>?mesa=<código de la mesa>`) enlaza a "Pedir canciones" → `https://musica.lantifypos.com/<venueId>?mesa=<mesa>&carta=<código de la mesa>`.
 - **Un solo QR por mesa (solo Lantify POS):** si el negocio tiene el pedido desde la mesa activo, el QR de la mesa es el de la página del negocio (carta + "Pedir canciones"). Si no, el QR es el de la página de música.
 - **Botón "volver a la carta" (lo pone el Worker, no la página de Proyecta):** en un local vinculado con página publicada, el Worker pone un `<a class="lf-carta">` en el hueco `<!--nav-extra-->` de la barra de Proyecta y suma sus estilos a `/app.css`. Con `carta=<código>` dice "Pedir de la carta" y vuelve a `/m/<slug>?mesa=<código>`; sin él, "Ver la carta" → `/m/<slug>`. Un local independiente no lo lleva. La página de Proyecta no cambia; en la red local (sin nube) no hay botón.

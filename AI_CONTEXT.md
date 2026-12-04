@@ -1,4 +1,4 @@
-# AI Context — Proyecta (antes TubeDeck VDJ) (`v3.7.0`)
+# AI Context — Proyecta (antes TubeDeck VDJ) (`v3.8.0`)
 
 Documento de referencia técnica rápida para darle contexto inmediato del proyecto a cualquier asistente de IA.
 
@@ -46,6 +46,21 @@ Documento de referencia técnica rápida para darle contexto inmediato del proye
 - **Pantalla 2 (v3.5)** — Tarjeta del QR: logo del local (`requests.page.logoDataUrl`, PNG/JPG/WebP ≤ 400 KB, Ajustes → Cabina y pedidos) o su nombre, el QR, "Pide tu canción" y la firma "Proyecta · by Lantify". Letrero del pedido (`triggerRequestBanner(who, now, ms, detail)`): **el nombre de la persona**; la mesa solo si no dio nombre (o como detalle), en tarjeta con borde cian→rosa y ecualizador.
 - **Ajustes (v3.5)** — `SettingsTab` con menú lateral (Cuenta, Cabina y pedidos, Audio, Video y pantallas, YouTube y caché, MIDI y atajos, Acerca de; recuerda la última en `proyecta.settingsSection`). Tarjetas nuevas en `SettingsAccount.tsx`: `AccountCard`, `BoothCard` (DJ presente, piloto, "Vincular sin código" con `POST /v1/music/link-license`) y `VenueBrandCard`.
 - **Entrar sin código del negocio (v3.7)** — `AccountSignIn` pide solo "Usuario o correo" y contraseña (`signIn({ tenantCode?, username, password })`, username hasta 120). Si la cuenta abre varios negocios, la nube responde 409 `CLOUD_TENANT_REQUIRED` con `businesses`: `LantifyAccountService` devuelve `AccountStatus.businessChoices` (no es error) y la tarjeta los muestra como botones; el elegido se guarda en `localStorage` `proyecta.lastBusinessCode` y va en los siguientes ingresos ("Negocio: X · Cambiar"). "Entrar con el código del negocio" queda como respaldo. Necesita la nube nueva: con la vieja, un login sin código da 400.
+- **3.8.0 (diseño en `docs/superpowers/specs/2026-12-04-proyecta-3-8-design.md`)**:
+  - Recuperación del video congelado: `DualDeckMediaSync.checkVideoHealth` ahora compara contra la última vez que avanzó la imagen.
+  - Precarga de streams: `StreamResolverService.warm`, con caché `stream_cache` en SQLite e IPC `stream:warm`.
+  - Pegar playlist: `search/playlistPaste.ts`.
+  - Tarjeta del QR en este orden: texto, QR, logo, firma.
+  - Posición en la cola: IPC `requests:queue-order` → `position`/`ahead` en la vista del pedido.
+  - Automix inteligente en `renderer/dj/automix/*` y `main/services/automixInsights.ts`: calidad oficial o ≥1M vistas, semillas del momento, géneros vecinos, ~20 % de novedades famosas y feedback de saltos.
+  - Promos del negocio: `shared/promo.ts`, `PromoService`, `PromosSettings`, `video/promoCard.ts`, popup en la página y `/api/promo/:id.jpg`. A la nube solo va la tarjeta.
+  - Karaoke en `renderer/karaoke/*` y `main/services/karaoke/*`:
+    - Letra LRCLIB, turnos, puntaje con micrófono o votos del público, duelo y reacciones de lista cerrada.
+    - Filtro de groserías, tono ±4 y quitar voz.
+    - En la LAN los votos y reacciones se cuentan por IP; en la nube, por `client` en los marcos.
+  - `motionLevel` (completo/suave/apagado) en `renderer/motion/*`.
+  - Requisitos del sistema en `docs/requisitos-del-sistema.md`.
+  - Todos los campos nuevos del contrato son opcionales.
 - **La canción que sigue (v3.6)** — `pickUpNext` (`SongRequestBridge.ts`): la canción que el DJ cargó a mano en el deck libre (`QueueAndAutomixEngine.isManualDeck`), si no, el primer ítem de la cola que no está al aire ni falló. `App.tsx` la recalcula cada 500 ms; `SongRequestBridge.observeUpNext` manda solo los cambios (`requests:up-next` → `hub.setUpNext` → `CloudMusicConnector.reportUpNext` → `{ t:'info', info: { …, upNext } }`), y `GuestGateway.info()` la entrega en `/api/info`. La página del QR muestra "Sigue: título · artista" debajo de "Suena ahora". En Pantalla 2, `OverlayCompositor.setUpNextCue` pinta "A CONTINUACIÓN" en los últimos 25 s de canciones de 1 min o más (se va 4 s antes del final y durante la mezcla; usa el interruptor del OSD); con "reducir movimiento" de Windows solo hace fundido, sin deslizar.
 - **Página de la mesa** — barra fija de Proyecta (`.pnav`: marca, "by Lantify" y el hueco `<!--nav-extra-->` donde Lantify pone "Ver la carta").
 - **Lantify POS** (`C:\Users\Luis\Desktop\pos-system\pos-system`, rama `feat/proyecta-ecosistema`): Worker `cloud/api-worker/src/music.ts` (`MusicRoom` con `desk`, `alerts`, `autopilot`; D1 `music_venues` / `music_link_codes`; `musica.lantifypos.com`), `index.ts` (login `app:'proyecta'`, `/v1/proyecta/handoff`, plan `proyecta`, migración `0026_proyecta_accounts.sql`), Administración → Proyecta · música (vincular, **Cabina del DJ** con pedidos por decidir y piloto automático, chat, QR por mesa), `ProyectaDock` (botón flotante "Pedidos de canciones" y avisos en toda la caja, ADMIN y CASHIER) y en la web la sección "Proyecta hace parte del ecosistema Lantify" y `/registro?producto=proyecta`.
