@@ -1,6 +1,10 @@
 import { looseSongKey } from '../../shared/songIdentity';
 import { pickSimilarTrack } from './localFallback';
-import type { DeckId, YouTubeTrack } from '../../shared/types';
+import type { AutomixInsights, DeckId, YouTubeTrack } from '../../shared/types';
+import { genreOf } from './automix/genreOf';
+import { buildMomentSeeds, pickSeed } from './automix/momentSeeds';
+import { passesQuality } from './automix/qualityFilter';
+import { currentRun, pickBest, type PlayedRef } from './automix/scoreCandidate';
 
 export type QueueSource = 'user' | 'youtube-radio' | 'local' | 'request';
 
@@ -74,6 +78,11 @@ export interface AutomixCallbacks {
   onTrackSkipped: (item: QueueItem, reason: string) => void;
   fetchSuggestedTracks?: (seedVideoId: string, excludeIds: string[]) => Promise<YouTubeTrack[]>;
   onRadioQueued?: (track: YouTubeTrack) => void;
+  /**
+   * What this venue likes (same weekday/hour, songs ever played, taste). When given, Automix
+   * picks with the smart rules (quality, genre steps, novelty); requests and the DJ are never filtered.
+   */
+  getAutomixInsights?: () => Promise<AutomixInsights | null>;
   /** True while the computer has no internet: failed loads wait instead of being skipped. */
   isOffline?: () => boolean;
   /** Radio found nothing new from any seed this round (shown to the DJ). */
@@ -97,6 +106,8 @@ export const LOAD_TIMEOUT_MS = 60_000;
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_EXCLUDE_IDS = 300;
 const MAX_RECENT_SEEDS = 12;
+const MAX_ON_AIR = 30;
+const INSIGHTS_TTL_MS = 5 * 60_000;
 
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 export function isYouTubeVideoId(id: string | null | undefined): id is string {
@@ -162,6 +173,12 @@ export class QueueAndAutomixEngine {
   /** Deck that was on air at the previous tick (to notice manual crossfader moves). */
   private lastActiveDeck: DeckId | null = null;
   private idCounter = 0;
+  /** Songs that were on air this session, newest last, with their genre (smart Automix). */
+  private recentOnAir: PlayedRef[] = [];
+  /** Songs in a row of one genre before turning to a neighbour: 4 to 6, drawn per run. */
+  private runTarget = 5;
+  private insights: AutomixInsights | null = null;
+  private insightsAtMs = -Infinity;
 
   private nextId(): string {
     this.idCounter += 1;
@@ -482,6 +499,30 @@ export class QueueAndAutomixEngine {
     return Array.from(excluded).filter(isYouTubeVideoId).slice(-MAX_EXCLUDE_IDS);
   }
 
+  private noteOnAir(context: AutomixTickContext): void {
+    const id = context.activeVideoId;
+    if (!id || !context.activeTitle || this.recentOnAir[this.recentOnAir.length - 1]?.videoId === id) return;
+    const before = currentRun(this.recentOnAir).genre;
+    const genre = genreOf({ title: context.activeTitle, channel: context.activeChannel ?? '' }, before);
+    this.recentOnAir = [
+      ...this.recentOnAir,
+      { videoId: id, title: context.activeTitle, channel: context.activeChannel ?? '', genre }
+    ].slice(-MAX_ON_AIR);
+    if (genre !== before) this.runTarget = 4 + Math.floor(this.random() * 3);
+  }
+
+  private async loadInsights(callbacks: AutomixCallbacks, nowMs: number): Promise<AutomixInsights | null> {
+    if (!callbacks.getAutomixInsights) return null;
+    if (nowMs - this.insightsAtMs < INSIGHTS_TTL_MS) return this.insights;
+    this.insightsAtMs = nowMs;
+    try {
+      this.insights = await withTimeout(callbacks.getAutomixInsights(), 5000, 'Automix insights');
+    } catch {
+      /* keep the previous insights */
+    }
+    return this.insights;
+  }
+
   private async ensureRadioSuggestionQueued(
     context: AutomixTickContext,
     callbacks: AutomixCallbacks,
@@ -490,6 +531,8 @@ export class QueueAndAutomixEngine {
     if (!callbacks.fetchSuggestedTracks) return;
     const seeds = this.radioSeedCandidates(context);
     if (seeds.length === 0) return;
+    const smart = Boolean(callbacks.getAutomixInsights);
+    const insights = smart ? await this.loadInsights(callbacks, nowMs) : null;
     const excluded = this.collectExcludeIds(context);
     const isFresh = (t: YouTubeTrack): boolean => !excluded.has(t.videoId) && !this.isQueuedOrPlayedSong(t);
 
@@ -500,7 +543,15 @@ export class QueueAndAutomixEngine {
       if (callbacks.isOffline?.()) return;
       this.lastRadioFetchMs = nowMs;
       // Same seed while it keeps giving songs; rotate to the next one each time it runs dry.
-      const seed = seeds[this.radioMissCount % seeds.length];
+      let seed = seeds[this.radioMissCount % seeds.length];
+      if (smart && this.radioMissCount === 0) {
+        const weighted = buildMomentSeeds({
+          current: context.activeVideoId,
+          recent: this.recentOnAir,
+          slot: insights?.slotTracks ?? []
+        }).filter((w) => !this.dismissedVideoIds.has(w.videoId));
+        seed = pickSeed(weighted, this.random)?.videoId ?? seed;
+      }
       this.radioSeedVideoId = seed;
       let fetched: YouTubeTrack[] = [];
       try {
@@ -514,7 +565,7 @@ export class QueueAndAutomixEngine {
       }
       const seen = new Set<string>();
       this.radioPool = fetched.filter((t) => {
-        if (!isFresh(t)) return false;
+        if (!isFresh(t) || (smart && !passesQuality(t))) return false;
         const key = looseSongKey(t.title) || t.videoId;
         if (seen.has(key)) return false;
         seen.add(key);
@@ -530,7 +581,30 @@ export class QueueAndAutomixEngine {
       this.radioMissCount = 0;
     }
 
-    const nextSuggested = this.radioPool.shift();
+    let nextSuggested: YouTubeTrack | undefined;
+    if (smart) {
+      const base = {
+        recent: this.recentOnAir,
+        runTarget: this.runTarget,
+        lastPlayedAt: this.lastPlayedAtById,
+        insights,
+        now: nowMs
+      };
+      const best = pickBest(base, this.radioPool, this.random) ?? pickBest({ ...base, relaxRun: true }, this.radioPool, this.random);
+      if (!best) {
+        // Nothing fits the genre steps right now: ask the radio again with another seed.
+        this.radioPool = [];
+        this.radioMissCount += 1;
+        this.lastRadioFetchMs = -Infinity;
+        if (this.radioMissCount % seeds.length === 0) callbacks.onRadioEmpty?.();
+        return;
+      }
+      this.radioPool = this.radioPool.filter((t) => t.videoId !== best.track.videoId);
+      // Marks it as an Automix suggestion: skipped in the first 30 s counts against it, played through counts for it.
+      nextSuggested = { ...best.track, recommendReason: best.track.recommendReason ?? 'Sugerida por la radio' };
+    } else {
+      nextSuggested = this.radioPool.shift();
+    }
     if (nextSuggested) {
       this.enqueue(nextSuggested, 'youtube-radio');
       callbacks.onRadioQueued?.(nextSuggested);
@@ -634,6 +708,7 @@ export class QueueAndAutomixEngine {
       if (context.activeVideoId) {
         this.playedVideoIds.add(context.activeVideoId);
       }
+      this.noteOnAir(context);
       // The deck on air can never be "the next one": forget stale claims on it, and any queue
       // item that was sitting there is now playing (the DJ may have mixed into it by hand).
       if (this.lastActiveDeck !== activeDeck) {

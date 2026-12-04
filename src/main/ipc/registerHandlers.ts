@@ -30,6 +30,7 @@ import type { StreamResolverService } from '../services/StreamResolverService';
 import type { YouTubeSearchService } from '../services/YouTubeSearchService';
 import type { YtDlpBinaryManager } from '../services/YtDlpBinaryManager';
 import { isPrivateRequestSetting } from '../services/SongRequestsService';
+import { buildAutomixInsights } from '../services/automixInsights';
 import { LocalSettingsPatchSchema } from '../services/LocalRequestServer';
 import { GuestPageSettingsSchema } from '../services/SongRequestsService';
 import type { SongRequestsModule } from '../services/songRequestsModule';
@@ -759,6 +760,10 @@ export function registerIpcHandlers(services: MainServices): void {
 
   ipcMain.handle(IPC_CHANNELS.HISTORY_TASTE_PROFILE, () =>
     wrapResult(() => services.history.buildTasteProfile(100))
+  );
+
+  ipcMain.handle(IPC_CHANNELS.AUTOMIX_INSIGHTS, () =>
+    wrapResult(() => buildAutomixInsights(services.db, services.taste))
   );
 
   ipcMain.handle(
