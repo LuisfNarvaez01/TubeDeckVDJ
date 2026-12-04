@@ -29,6 +29,7 @@ import { YouTubeAccessMonitor } from './services/YouTubeAccessMonitor';
 import { YouTubeAuthService } from './services/YouTubeAuthService';
 import { YouTubeSearchService } from './services/YouTubeSearchService';
 import { YtDlpBinaryManager } from './services/YtDlpBinaryManager';
+import type { ResolvedStream } from '../shared/types';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -200,7 +201,29 @@ app.whenReady().then(async () => {
       }
     }
   );
-  const resolver = new StreamResolverService(ytRunner);
+  const resolver = new StreamResolverService(ytRunner, undefined, {
+    store: {
+      load: (videoId) => {
+        const row = db.queryOne<{ payload_json: string }>(
+          'SELECT payload_json FROM stream_cache WHERE video_id = ?',
+          [videoId]
+        );
+        return row ? (JSON.parse(row.payload_json) as ResolvedStream) : null;
+      },
+      save: (entry) =>
+        db.run(
+          'INSERT OR REPLACE INTO stream_cache (video_id, payload_json, expires_at) VALUES (?, ?, ?)',
+          [entry.videoId, JSON.stringify(entry), entry.expiresAtMs],
+          false
+        )
+    },
+    onTiming: (videoId, ms, source) => console.info(`[stream] ${videoId} ${ms} ms (${source})`)
+  });
+  try {
+    db.run('DELETE FROM stream_cache WHERE expires_at < ?', [Date.now()], false);
+  } catch {
+    // a missing table is not worth stopping the app
+  }
   const cacheSettings = db.getSetting<{ maxGb: number; saveVideo: boolean }>('mediaCache', {
     maxGb: 5,
     saveVideo: true

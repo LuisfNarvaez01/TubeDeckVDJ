@@ -675,8 +675,18 @@ export class OverlayCompositor {
       ctx2d.textAlign = 'center';
       ctx2d.textBaseline = 'middle';
       let cy = y + pad;
+      // Order, top to bottom: call to action, the QR, venue logo (or name), signature.
+      if (this.requestQrCaption) {
+        ctx2d.fillStyle = '#0B0B0D';
+        ctx2d.font = '700 15px Inter, sans-serif';
+        ctx2d.fillText(this.requestQrCaption, x + boxW / 2, cy + captionH / 2 + 2, boxW - 12);
+        cy += captionH;
+      }
+      ctx2d.imageSmoothingEnabled = false;
+      ctx2d.drawImage(this.requestQr, x + pad, cy, size, size);
+      cy += size;
       if (logo) {
-        // Logo fitted inside the header band, keeping its proportions
+        // Logo fitted inside the footer band, keeping its proportions
         const lw = (logo as { width?: number }).width || 1;
         const lh = (logo as { height?: number }).height || 1;
         const maxW = boxW - pad * 2;
@@ -685,22 +695,13 @@ export class OverlayCompositor {
         const dw = lw * scale;
         const dh = lh * scale;
         ctx2d.imageSmoothingEnabled = true;
-        ctx2d.drawImage(logo, x + (boxW - dw) / 2, cy + (maxH - dh) / 2, dw, dh);
+        ctx2d.drawImage(logo, x + (boxW - dw) / 2, cy + 8 + (maxH - dh) / 2, dw, dh);
         cy += headH;
       } else if (venue) {
         ctx2d.fillStyle = '#0B0B0D';
         ctx2d.font = '800 16px Inter, sans-serif';
-        ctx2d.fillText(venue, x + boxW / 2, cy + 10, boxW - pad * 2);
+        ctx2d.fillText(venue, x + boxW / 2, cy + 16, boxW - pad * 2);
         cy += headH;
-      }
-      ctx2d.imageSmoothingEnabled = false;
-      ctx2d.drawImage(this.requestQr, x + pad, cy, size, size);
-      cy += size;
-      if (this.requestQrCaption) {
-        ctx2d.fillStyle = '#0B0B0D';
-        ctx2d.font = '700 15px Inter, sans-serif';
-        ctx2d.fillText(this.requestQrCaption, x + boxW / 2, cy + captionH / 2 + 2, boxW - 12);
-        cy += captionH;
       }
       // Signature: tiny, grey, with the brand dots (pink record, cyan screen)
       ctx2d.font = '600 9.5px Inter, sans-serif';

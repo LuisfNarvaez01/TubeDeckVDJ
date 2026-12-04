@@ -407,12 +407,15 @@ export class DualDeckMediaSync {
       return 'resumed';
     }
 
+    // Both baselines move only when the picture moves. Comparing audio against the previous
+    // tick (about 16 ms at 60 fps) never reached the 0.04 s threshold, so a frozen picture was
+    // never detected and stayed frozen for the whole song.
     const audioDelta = Math.abs(this.audioEl.currentTime - this.lastHealthAudioTime);
     const videoDelta = Math.abs(this.videoEl.currentTime - this.lastHealthVideoTime);
-    this.lastHealthAudioTime = this.audioEl.currentTime;
 
     if (videoDelta >= 0.05) {
       this.lastHealthVideoTime = this.videoEl.currentTime;
+      this.lastHealthAudioTime = this.audioEl.currentTime;
       this.stallStartedMs = null;
       return 'ok';
     }
@@ -431,6 +434,7 @@ export class DualDeckMediaSync {
             this.videoEl.currentTime = this.audioEl.currentTime + 0.12;
           }
           this.lastHealthVideoTime = this.videoEl.currentTime;
+          this.lastHealthAudioTime = this.audioEl.currentTime;
           void Promise.resolve(this.videoEl.play?.()).catch(() => {});
           return 'kicked';
         }

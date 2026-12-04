@@ -115,6 +115,25 @@ describe('CloudMusicConnector ("Por internet")', () => {
     expect(s.last('info')).toMatchObject({ info: { nowPlaying: { title: 'Feid - Normal', artist: 'Feid' } } });
   });
 
+  it('sends the queue position in the request view and re-sends it when the order changes', async () => {
+    const { cloud, connected, hub } = setup();
+    await cloud.register();
+    const s = await connected();
+    s.push({ t: 'req', rid: 'r1', op: 'search', q: 'bichota' });
+    await flush();
+    s.push({ t: 'req', rid: 'r2', op: 'request', body: { client: 'phone-aaaaaaaa', table: '7', videoId: RESULTS[0].videoId }, clientKey: 'k1' });
+    await flush();
+    const res = s.last('res') as { body: { id: string } };
+    const req = hub.getRequests()[0];
+    await hub.decide(req.id, { action: 'queued', videoId: RESULTS[0].videoId });
+    expect((s.last('view') as { view: { position?: number } }).view.position).toBeUndefined();
+
+    hub.setQueueOrder(['other', req.id]);
+    expect(s.last('view')).toMatchObject({ view: { id: res.body.id, state: 'queued', position: 2, ahead: 1 } });
+    hub.setQueueOrder([req.id]);
+    expect(s.last('view')).toMatchObject({ view: { position: 1, ahead: 0 } });
+  });
+
   it('chats with the POS when linked', async () => {
     const { cloud, connected } = setup(() => ({ status: 200, body: { ...VENUE, business: { name: 'Nativos', slug: 'nativos' } } }));
     await cloud.link('AB12CD34');

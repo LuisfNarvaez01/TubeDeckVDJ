@@ -14,10 +14,13 @@ import {
 } from 'lucide-react';
 import type { Crate, DeckId, YouTubeTrack } from '../../shared/types';
 import { useLibraryStore } from '../store/useLibraryStore';
+import { capPlaylist, playlistIdFromText, withoutQueued } from '../search/playlistPaste';
 
 interface SearchBrowserTabProps {
   onLoadToDeck: (deck: DeckId, track: YouTubeTrack) => void;
   onAddToQueue: (tracks: YouTubeTrack[]) => void;
+  /** Loads the first song on a free deck and queues the rest. */
+  onPlayNow?: (tracks: YouTubeTrack[]) => void;
   onPlayNextInQueue?: (track: YouTubeTrack) => void;
   onCuePreview?: (track: YouTubeTrack) => void;
   crates?: Crate[];
@@ -55,6 +58,7 @@ export function formatTrackDuration(sec: number): string {
 export function SearchBrowserTab({
   onLoadToDeck,
   onAddToQueue,
+  onPlayNow,
   onPlayNextInQueue,
   onCuePreview,
   crates = [],
@@ -101,6 +105,18 @@ export function SearchBrowserTab({
   const previewingVideoId = useLibraryStore((s) => s.previewingVideoId);
   const previewLoading = useLibraryStore((s) => s.previewLoading);
 
+  const queue = useLibraryStore((s) => s.queue);
+  const [playlist, setPlaylist] = useState<{ listId: string; tracks: YouTubeTrack[] } | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warmOnHover = (track: YouTubeTrack) => {
+    if (track.source === 'local') return;
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => window.tubedeckAPI?.warmStreams?.([track.videoId], 'front'), 300);
+  };
+  const stopWarmOnHover = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+  };
+  useEffect(() => stopWarmOnHover, []);
   const [hasMore, setHasMore] = useState(false);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,17 +132,25 @@ export function SearchBrowserTab({
     });
   }, [results, quickFilter, durationFilter]);
 
-  const runSearch = async () => {
-    const trimmed = query.trim();
+  const runSearch = async (text?: string) => {
+    const trimmed = (text ?? query).trim();
     if (!trimmed) return;
     setSearching(true);
     setError(null);
     try {
-      const res = trimmed.includes('list=')
-        ? await window.tubedeckAPI.getPlaylistTracks(trimmed).then((r) =>
-            r.success ? { success: true as const, data: { items: r.data, hasMore: false } } : r
-          )
-        : await window.tubedeckAPI.searchYouTube(trimmed);
+      const listId = playlistIdFromText(trimmed);
+      if (listId) {
+        const r = await window.tubedeckAPI.getPlaylistTracks(trimmed);
+        if (!r.success) setError(r.error);
+        else {
+          setPlaylist({ listId, tracks: capPlaylist(r.data, listId) });
+          // The first songs start resolving right away (the queue order warms the rest).
+          window.tubedeckAPI?.warmStreams?.(r.data.slice(0, 2).map((t) => t.videoId), 'front');
+        }
+        return;
+      }
+      setPlaylist(null);
+      const res = await window.tubedeckAPI.searchYouTube(trimmed);
 
       if (!res.success) {
         setError(res.error);
@@ -138,6 +162,8 @@ export function SearchBrowserTab({
       setSearching(false);
     }
   };
+
+  const playlistNew = playlist ? withoutQueued(playlist.tracks, queue.map((q) => q.track.videoId)) : [];
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -209,6 +235,14 @@ export function SearchBrowserTab({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData('text');
+              if (playlistIdFromText(pasted)) {
+                e.preventDefault();
+                setQuery(pasted);
+                void runSearch(pasted);
+              }
+            }}
             placeholder="Buscar canción, karaoke o pegar URL de playlist de YouTube..."
             aria-label="Buscar en YouTube"
             className="min-w-0 flex-1 bg-transparent py-0.5 text-xs text-ink placeholder-faint focus:outline-none"
@@ -319,6 +353,52 @@ export function SearchBrowserTab({
         </div>
       ) : null}
 
+      {playlist ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] bg-raised px-3 py-2">
+          <ListPlus className="h-4 w-4 shrink-0 text-muted" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-ink">
+              Playlist · {playlist.tracks.length} {playlist.tracks.length === 1 ? 'canción' : 'canciones'}
+            </p>
+            <p className="truncate text-[11px] text-faint">
+              {playlistNew.length === playlist.tracks.length
+                ? playlist.tracks[0]?.title ?? ''
+                : `${playlist.tracks.length - playlistNew.length} ya están en la cola`}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={playlistNew.length === 0}
+            onClick={() => {
+              onAddToQueue(playlistNew);
+              setPlaylist(null);
+            }}
+            className="rounded-full bg-raised-2 px-3 py-1 text-xs font-semibold text-ink transition-colors duration-150 hover:bg-raised-3 disabled:opacity-50 cursor-pointer"
+          >
+            Agregar todo a la cola
+          </button>
+          <button
+            type="button"
+            disabled={playlist.tracks.length === 0 || !onPlayNow}
+            onClick={() => {
+              onPlayNow?.(playlist.tracks);
+              setPlaylist(null);
+            }}
+            className="rounded-full bg-ink px-3 py-1 text-xs font-semibold text-ground transition-opacity duration-150 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            Reproducir ahora
+          </button>
+          <button
+            type="button"
+            aria-label="Cerrar playlist"
+            onClick={() => setPlaylist(null)}
+            className="rounded p-1 text-faint hover:text-ink cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
+
       <div
         ref={resultsAreaRef}
         className={`min-h-0 flex-1 pr-1 ${shelf && filteredResults.length > 0 ? 'overflow-x-auto overflow-y-hidden' : 'overflow-y-auto'}`}
@@ -350,7 +430,7 @@ export function SearchBrowserTab({
               const wasPlayed = playedSet.has(track.videoId);
               const isPreviewing = previewingVideoId === track.videoId;
               return (
-                <li key={track.videoId} {...trackDragProps(track)} className="group flex min-w-0 flex-col gap-1.5 cursor-grab active:cursor-grabbing">
+                <li key={track.videoId} {...trackDragProps(track)} onMouseEnter={() => warmOnHover(track)} onMouseLeave={stopWarmOnHover} className="group flex min-w-0 flex-col gap-1.5 cursor-grab active:cursor-grabbing">
                   <div className="relative aspect-video overflow-hidden rounded-lg bg-raised ring-0 ring-live/70 transition-[box-shadow,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-0.5 group-hover:shadow-[0_16px_32px_-14px_rgba(0,0,0,0.85)] group-hover:ring-2 group-focus-within:-translate-y-0.5 group-focus-within:ring-2">
                     <img
                       src={track.thumbnailUrl}
@@ -471,6 +551,8 @@ export function SearchBrowserTab({
                 <li
                   key={track.videoId}
                   {...trackDragProps(track)}
+                  onMouseEnter={() => warmOnHover(track)}
+                  onMouseLeave={stopWarmOnHover}
                   className="group flex items-center gap-3 rounded-md px-2 py-1.5 cursor-grab active:cursor-grabbing transition-colors duration-150 hover:bg-raised focus-within:bg-raised"
                 >
                   <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded bg-raised">

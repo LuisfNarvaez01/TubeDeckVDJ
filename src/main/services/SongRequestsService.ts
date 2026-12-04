@@ -184,6 +184,8 @@ export class SongRequestsService {
   private page: GuestPageSettings;
   private nowPlaying: NowPlayingInfo | null = null;
   private upNext: UpNextInfo | null = null;
+  /** Request ids in queue order (first = next), as the renderer reports them. */
+  private queueOrder: string[] = [];
   private matching: Promise<void> | null = null;
   private retryTimer: unknown = null;
   private readonly modeListeners: Array<(mode: SongRequestMode) => void> = [];
@@ -302,6 +304,13 @@ export class SongRequestsService {
       v.thumbnailUrl = shown.thumbnailUrl;
     }
     if (r.state === 'rejected') v.reason = guestReasonText(r.rejectReason);
+    if (r.state === 'queued') {
+      const idx = this.queueOrder.indexOf(r.id);
+      if (idx >= 0) {
+        v.position = idx + 1;
+        v.ahead = idx;
+      }
+    }
     return v;
   }
 
@@ -501,6 +510,21 @@ export class SongRequestsService {
     this.upNext = clean;
     const connector = this.mode === 'off' ? null : this.connectors.get(this.mode);
     connector?.reportUpNext?.(clean ? { ...clean } : null);
+  }
+
+  /**
+   * The queue order changed (the renderer sends ids first = next). Repeats are ignored; the
+   * requests whose place moved are pushed again to their connector (the cloud caches the view).
+   */
+  setQueueOrder(ids: string[]): void {
+    const clean = [...new Set(ids)];
+    if (clean.length === this.queueOrder.length && clean.every((id, i) => id === this.queueOrder[i])) return;
+    const before = this.queueOrder;
+    this.queueOrder = clean;
+    for (const r of this.requests) {
+      if (r.state !== 'queued' || before.indexOf(r.id) === clean.indexOf(r.id)) continue;
+      this.report(r, { status: 'QUEUED' });
+    }
   }
 
   getUpNext(): UpNextInfo | null {

@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SongRequestsSnapshot, UpNextInfo, YouTubeTrack } from '../../../src/shared/types';
 import { QueueAndAutomixEngine } from '../../../src/renderer/dj/QueueAndAutomixEngine';
-import { pickUpNext, SongRequestBridge } from '../../../src/renderer/dj/SongRequestBridge';
+import { pickUpNext, queueRequestOrder, SongRequestBridge } from '../../../src/renderer/dj/SongRequestBridge';
 import { OverlayCompositor } from '../../../src/renderer/video/OverlayCompositor';
 
 function track(videoId: string, title: string, channel = 'Artista - Topic'): YouTubeTrack {
@@ -151,5 +151,41 @@ describe('Screen 2 "A continuación"', () => {
     const line = ctx.fillText.mock.calls.map((c) => c[0] as string).find((t) => t.startsWith('xxx'))!;
     expect(line.endsWith('…')).toBe(true);
     expect(line.length * 10).toBeLessThanOrEqual(560);
+  });
+});
+
+describe('queue order of requests', () => {
+  const req = (requestId: string) => ({ requestId, table: '1', guest: '' });
+  it('lists request ids in queue order, without repeats or failed ones', () => {
+    const queue = [
+      { status: 'loaded' as const, request: req('cloud:a') },
+      { status: 'pending' as const },
+      { status: 'failed' as const, request: req('cloud:x') },
+      { status: 'pending' as const, request: req('cloud:b') },
+      { status: 'pending' as const, request: req('cloud:a') }
+    ];
+    expect(queueRequestOrder(queue)).toEqual(['cloud:a', 'cloud:b']);
+  });
+
+  it('sends the order only when it changes and only while requests are on', async () => {
+    const sent: string[][] = [];
+    const bridge = new SongRequestBridge({
+      api: {
+        decide: async () => ({ success: false, error: 'x' }),
+        nowPlaying: async () => undefined,
+        queueOrder: async (ids) => void sent.push(ids)
+      },
+      queue: { enqueue: () => { throw new Error('no'); }, requestConflict: () => null },
+      onQueueChanged: () => undefined
+    });
+    const snap = (mode: SongRequestsSnapshot['mode']) =>
+      ({ mode, prefs: null, desk: null, requests: [] }) as unknown as SongRequestsSnapshot;
+    bridge.observeQueueOrder(['a']);
+    expect(sent).toEqual([]);
+    await bridge.sync(snap('local'));
+    bridge.observeQueueOrder(['a']);
+    bridge.observeQueueOrder(['a']);
+    bridge.observeQueueOrder(['b', 'a']);
+    expect(sent).toEqual([['a'], ['b', 'a']]);
   });
 });

@@ -407,8 +407,14 @@ export const GUEST_JS = `(function () {
   // ---- my requests
   var LABEL = {
     searching: 'Buscando la canción…', pending: 'Esperando al DJ', queued: 'En la lista: sonará pronto',
-    playing: 'Sonando ahora', played: 'Ya sonó', rejected: 'No se pudo poner'
+    playing: '¡Está sonando!', played: 'Ya sonó', rejected: 'No se pudo poner'
   };
+  function chipText(r) {
+    if (r.state === 'queued' && typeof r.position === 'number' && r.position > 0) {
+      return r.position === 1 ? '¡Es la siguiente!' : 'Tu canción va de ' + r.position + 'ª en la cola';
+    }
+    return LABEL[r.state] || '';
+  }
   function renderMine() {
     var list = $('mine'); list.textContent = '';
     show($('mine-wrap'), mine.length > 0);
@@ -418,7 +424,7 @@ export const GUEST_JS = `(function () {
       li.appendChild(thumb(r.thumbnailUrl, 0));
       var tx = document.createElement('div'); tx.className = 'm-text';
       tx.appendChild(text('p', 'm-title', r.title || r.query));
-      tx.appendChild(text('span', 'chip', LABEL[r.state] || ''));
+      tx.appendChild(text('span', 'chip', chipText(r)));
       if (r.state === 'rejected' && r.reason) tx.appendChild(text('p', 'm-reason', r.reason));
       li.appendChild(tx); list.appendChild(li);
     });

@@ -386,6 +386,12 @@ export function registerIpcHandlers(services: MainServices): void {
     })
   );
 
+  ipcMain.on(IPC_CHANNELS.STREAM_WARM, (_event, raw: unknown, rawMode: unknown) => {
+    const ids = z.array(z.string()).max(20).safeParse(raw);
+    if (!ids.success) return;
+    services.resolver.warm(ids.data, rawMode === 'front' ? 'front' : 'replace');
+  });
+
   ipcMain.handle(IPC_CHANNELS.STREAM_INVALIDATE, (_event, rawVideoId: unknown) =>
     wrapResult(async () => {
       const videoId = VideoIdSchema.parse(rawVideoId);
@@ -424,6 +430,9 @@ export function registerIpcHandlers(services: MainServices): void {
   );
   ipcMain.handle(IPC_CHANNELS.REQUESTS_UP_NEXT, (_event, raw: unknown) =>
     wrapResult(() => requireRequests().hub.setUpNext(UpNextSchema.parse(raw)))
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_QUEUE_ORDER, (_event, raw: unknown) =>
+    wrapResult(() => requireRequests().hub.setQueueOrder(z.array(z.string().max(200)).max(500).parse(raw)))
   );
   ipcMain.handle(IPC_CHANNELS.REQUESTS_SET_PREFS, (_event, raw: unknown) =>
     wrapResult(() => {

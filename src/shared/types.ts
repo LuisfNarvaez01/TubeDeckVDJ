@@ -484,6 +484,9 @@ export interface GuestRequestView {
   artist?: string;
   thumbnailUrl?: string;
   reason?: string;
+  /** Only while `queued`: 1 = the next song; `ahead` = songs before it. */
+  position?: number;
+  ahead?: number;
 }
 
 export type SongRequestDecision =

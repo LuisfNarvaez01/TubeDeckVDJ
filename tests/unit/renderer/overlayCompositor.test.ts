@@ -120,5 +120,25 @@ describe('OverlayCompositor', () => {
       expect.any(Number)
     );
   });
+
+  it('draws the request QR card top to bottom: call to action, QR, venue name, signature', () => {
+    const compositor = new OverlayCompositor(1280, 720);
+    const ctx = createMockCtx2d();
+    (ctx as unknown as { arc: () => void }).arc = vi.fn();
+    const order: string[] = [];
+    const qr = { width: 100, height: 100 } as unknown as CanvasImageSource;
+    (ctx.fillText as ReturnType<typeof vi.fn>).mockImplementation((t: string) => order.push(`text:${t}`));
+    (ctx.drawImage as ReturnType<typeof vi.fn>).mockImplementation((img: unknown) => {
+      if (img === qr) order.push('qr');
+    });
+    compositor.setRequestQr(qr, 'Pide tu canción', { name: 'Bar Luna' });
+    compositor.render(ctx, 1000);
+    expect(order).toEqual([
+      'text:Pide tu canción',
+      'qr',
+      'text:Bar Luna',
+      'text:Proyecta · by Lantify'
+    ]);
+  });
 });
 

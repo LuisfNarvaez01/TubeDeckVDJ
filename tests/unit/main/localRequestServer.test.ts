@@ -173,3 +173,22 @@ describe('upNext on the venue WiFi', () => {
     expect(GUEST_JS).toContain('info.upNext');
   });
 });
+
+describe('queue position on the venue WiFi', () => {
+  it('shows the position text and keeps the markers', () => {
+    expect(GUEST_JS).toContain('¡Es la siguiente!');
+    expect(GUEST_JS).toContain('Tu canción va de');
+    expect(GUEST_JS).toContain('¡Está sonando!');
+    // the page text for a position, run as the page runs it
+    const start = GUEST_JS.indexOf('function chipText');
+    const src = GUEST_JS.slice(start, GUEST_JS.indexOf('function renderMine'));
+    const chipText = new Function('LABEL', `${src}; return chipText;`)({ queued: 'En la lista', playing: '¡Está sonando!' }) as (r: unknown) => string;
+    expect(chipText({ state: 'queued', position: 3 })).toBe('Tu canción va de 3ª en la cola');
+    expect(chipText({ state: 'queued', position: 1 })).toBe('¡Es la siguiente!');
+    expect(chipText({ state: 'queued' })).toBe('En la lista');
+    expect(chipText({ state: 'playing' })).toBe('¡Está sonando!');
+    expect(GUEST_HTML).toContain('<span class="pnav-by">by Lantify</span>');
+    expect(GUEST_HTML).toContain('<!--nav-extra-->');
+    expect(GUEST_HTML).toContain('<script src="/app.js"></script>');
+  });
+});

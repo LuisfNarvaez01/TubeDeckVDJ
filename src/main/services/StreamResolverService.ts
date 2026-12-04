@@ -10,6 +10,24 @@ const VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 const CACHE_LIMIT = 100;
 const EXPIRY_SAFETY_MS = 60_000;
 const DEFAULT_TTL_MS = 5 * 3600 * 1000;
+/** Saved URLs are dropped this long before their real `expire=`, so a restart never serves a dying link. */
+export const PERSIST_MARGIN_MS = 10 * 60_000;
+const WARM_CONCURRENCY = 2;
+const WARM_QUEUE_LIMIT = 8;
+
+export type ResolveSource = 'cache' | 'sqlite' | 'yt-dlp' | 'innertube';
+
+/** Where resolved URLs survive a restart (SQLite in the app). */
+export interface ResolvedStreamStore {
+  load(videoId: string): ResolvedStream | null;
+  save(entry: ResolvedStream): void;
+}
+
+export interface StreamResolverOptions {
+  store?: ResolvedStreamStore;
+  /** Called once per resolve with how long it took and where the answer came from. */
+  onTiming?: (videoId: string, ms: number, source: ResolveSource) => void;
+}
 
 export interface YtDlpFormat {
   format_id?: string;
@@ -326,13 +344,45 @@ export class StreamResolverService {
   private readonly fallbackResolver: InnertubeFallbackResolver;
   private readonly cache = new Map<string, ResolvedStream>();
   private readonly inFlight = new Map<string, Promise<ResolvedStream>>();
+  private readonly options: StreamResolverOptions;
+  private warmQueue: string[] = [];
+  private warmRunning = 0;
 
   constructor(
     runner: YtDlpRunner,
-    fallbackResolver: InnertubeFallbackResolver = defaultInnertubeFallback
+    fallbackResolver: InnertubeFallbackResolver = defaultInnertubeFallback,
+    options: StreamResolverOptions = {}
   ) {
     this.runner = runner;
     this.fallbackResolver = fallbackResolver;
+    this.options = options;
+  }
+
+  /**
+   * Resolves songs in the background, at most WARM_CONCURRENCY at a time and in the given order
+   * (the queue order). `replace` swaps the waiting list for this one (the queue changed);
+   * `front` puts the ids ahead of it (the DJ is looking at a search result).
+   */
+  warm(videoIds: string[], mode: 'replace' | 'front' = 'replace'): void {
+    const valid = videoIds.filter((id) => VIDEO_ID_REGEX.test(id)).slice(0, WARM_QUEUE_LIMIT);
+    this.warmQueue =
+      mode === 'front'
+        ? [...valid, ...this.warmQueue.filter((id) => !valid.includes(id))].slice(0, WARM_QUEUE_LIMIT)
+        : valid;
+    this.pumpWarm();
+  }
+
+  private pumpWarm(): void {
+    while (this.warmRunning < WARM_CONCURRENCY && this.warmQueue.length > 0) {
+      const id = this.warmQueue.shift()!;
+      this.warmRunning += 1;
+      void this.resolve(id)
+        .catch(() => {})
+        .finally(() => {
+          this.warmRunning -= 1;
+          this.pumpWarm();
+        });
+    }
   }
 
   async resolve(videoId: string): Promise<ResolvedStream> {
@@ -340,14 +390,41 @@ export class StreamResolverService {
       throw new Error(`Invalid videoId: ${videoId}`);
     }
 
+    const startedAt = Date.now();
     const cached = this.cache.get(videoId);
     if (cached && Date.now() < cached.expiresAtMs - EXPIRY_SAFETY_MS) {
       this.cache.delete(videoId);
       this.cache.set(videoId, cached);
+      this.options.onTiming?.(videoId, Date.now() - startedAt, 'cache');
       return cached;
     }
 
+    const stored = this.loadStored(videoId);
+    if (stored) {
+      this.putCache(videoId, stored);
+      this.options.onTiming?.(videoId, Date.now() - startedAt, 'sqlite');
+      return stored;
+    }
+
     return this.resolveFresh(videoId);
+  }
+
+  private loadStored(videoId: string): ResolvedStream | null {
+    try {
+      const entry = this.options.store?.load(videoId) ?? null;
+      return entry && Date.now() < entry.expiresAtMs - PERSIST_MARGIN_MS ? entry : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private persist(entry: ResolvedStream): void {
+    if (Date.now() >= entry.expiresAtMs - PERSIST_MARGIN_MS) return;
+    try {
+      this.options.store?.save(entry);
+    } catch {
+      // the saved copy is only a speed-up
+    }
   }
 
   async invalidateAndResolve(videoId: string): Promise<ResolvedStream> {
@@ -368,16 +445,21 @@ export class StreamResolverService {
       return existingFlight;
     }
 
+    const startedAt = Date.now();
     const promise = (async () => {
       try {
         const info = await this.runner(videoId);
         const resolved = selectBestFormats(videoId, info);
         this.putCache(videoId, resolved);
+        this.persist(resolved);
+        this.options.onTiming?.(videoId, Date.now() - startedAt, 'yt-dlp');
         return resolved;
       } catch (primaryErr) {
         try {
           const fallback = await this.fallbackResolver(videoId);
           this.putCache(videoId, fallback);
+          this.persist(fallback);
+          this.options.onTiming?.(videoId, Date.now() - startedAt, 'innertube');
           return fallback;
         } catch (fallbackErr) {
           const msgA = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);

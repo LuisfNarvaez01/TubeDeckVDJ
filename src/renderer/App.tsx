@@ -52,7 +52,7 @@ import { MixerCenter } from './components/MixerCenter';
 import { OverlayControls } from './components/OverlayControls';
 import { QueueTab } from './components/QueueTab';
 import { RequestsTab } from './components/RequestsTab';
-import { currentCandidate, pickUpNext, SongRequestBridge } from './dj/SongRequestBridge';
+import { currentCandidate, pickUpNext, queueRequestOrder, SongRequestBridge } from './dj/SongRequestBridge';
 import { activeQr, pendingRequestCount, tableLabel, useSongRequestStore } from './store/useSongRequestStore';
 import { SearchBrowserTab } from './components/SearchBrowserTab';
 import { SuggestionsTab } from './components/SuggestionsTab';
@@ -332,7 +332,8 @@ export function App(): ReactElement {
               ? window.tubedeckAPI.decideRequest(id, decision)
               : Promise.resolve({ success: false as const, error: 'Sin conexión con el proceso principal' }),
           nowPlaying: (np) => window.tubedeckAPI?.reportNowPlaying?.(np) ?? Promise.resolve(),
-          upNext: (next) => window.tubedeckAPI?.reportUpNext?.(next) ?? Promise.resolve()
+          upNext: (next) => window.tubedeckAPI?.reportUpNext?.(next) ?? Promise.resolve(),
+          queueOrder: (ids) => window.tubedeckAPI?.reportQueueOrder?.(ids) ?? Promise.resolve()
         },
         queue: {
           enqueue: (track, source, request) => queueEngineRef.current.enqueue(track, source, request),
@@ -937,6 +938,33 @@ export function App(): ReactElement {
     [ensureAudioInitialized, setDeckPatch]
   );
 
+  // Songs waiting in the queue start resolving in the background, in queue order, so loading
+  // one onto a deck finds its URL ready (the main process runs at most two at a time).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let last = '';
+    const warm = () => {
+      const ids = useLibraryStore
+        .getState()
+        .queue.filter((q) => q.status === 'pending' && q.track.source !== 'local')
+        .slice(0, 6)
+        .map((q) => q.track.videoId);
+      const key = ids.join(',');
+      if (key === last) return;
+      last = key;
+      window.tubedeckAPI?.warmStreams?.(ids, 'replace');
+    };
+    warm();
+    const unsub = useLibraryStore.subscribe(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(warm, 250);
+    });
+    return () => {
+      unsub();
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
   // Main 60fps engine: Audio+Video fade, anti-freeze watchdog, waveforms, buffer health, Automix, WebGL master & Audio Visualizer
   useEffect(() => {
     let rafId = 0;
@@ -1234,6 +1262,7 @@ export function App(): ReactElement {
             );
             upNextSongRef.current = next;
             requestBridge.observeUpNext(next);
+            requestBridge.observeQueueOrder(queueRequestOrder(queueEngineRef.current.getQueue()));
           }
           if (requestStarted && useSongRequestStore.getState().snapshot.prefs.overlayEnabled) {
             // The guest's name first; the table only when they did not give a name
@@ -2704,6 +2733,18 @@ export function App(): ReactElement {
               onAddToQueue={(tracks) => {
                 queueEngineRef.current.enqueueMany(tracks, 'user');
                 libraryStore.setQueue(queueEngineRef.current.getQueue());
+              }}
+              onPlayNow={(tracks) => {
+                void (async () => {
+                  const [first, ...rest] = tracks;
+                  if (!first) return;
+                  const decksNow = useDeckStore.getState().decks;
+                  const deck: DeckId = !decksNow.A.playing ? 'A' : !decksNow.B.playing ? 'B' : 'A';
+                  if (rest.length > 0) queueEngineRef.current.enqueueMany(rest, 'user');
+                  libraryStore.setQueue(queueEngineRef.current.getQueue());
+                  await handleLoadToDeck(deck, first);
+                  if (!useDeckStore.getState().decks[deck].error) await handleTogglePlay(deck);
+                })();
               }}
               onPlayNextInQueue={handlePlayNextInQueue}
               onCuePreview={handleCuePreview}

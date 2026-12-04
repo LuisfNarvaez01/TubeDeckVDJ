@@ -124,6 +124,31 @@ describe('DualDeckMediaSync', () => {
     expect(videoEl.currentTime).toBe(45.5);
   });
 
+  it('detects a frozen picture when checked every frame (16 ms ticks), not only on big audio jumps', async () => {
+    const audioEl = createFakeMediaElement('audio') as HTMLAudioElement;
+    const videoEl = createFakeMediaElement('video') as HTMLVideoElement;
+    const sync = new DualDeckMediaSync('A', { audioEl, videoEl });
+    await sync.load({
+      mode: 'dash-split',
+      videoUrl: 'http://127.0.0.1:9999/stream/abc12345678/video?token=t',
+      audioUrl: 'http://127.0.0.1:9999/stream/abc12345678/audio?token=t'
+    });
+    await sync.play();
+
+    let t = 1000;
+    audioEl.currentTime = 10;
+    videoEl.currentTime = 10;
+    expect(sync.checkVideoHealth(t)).toBe('ok');
+    // Picture freezes at 10.0 while the audio keeps going, polled like requestAnimationFrame.
+    const results: string[] = [];
+    for (let i = 0; i < 220; i += 1) {
+      t += 16;
+      audioEl.currentTime += 0.016;
+      results.push(sync.checkVideoHealth(t));
+    }
+    expect(results).toContain('kicked');
+  });
+
   it('detects frozen video while audio progresses and auto-downgrades quality without stopping audio', async () => {
     const audioEl = createFakeMediaElement('audio') as HTMLAudioElement;
     const videoEl = createFakeMediaElement('video') as HTMLVideoElement;

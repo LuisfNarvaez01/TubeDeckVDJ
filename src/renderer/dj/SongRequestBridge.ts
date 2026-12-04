@@ -28,6 +28,8 @@ export interface SongRequestBridgeApi {
   nowPlaying: (np: NowPlayingInfo) => Promise<unknown>;
   /** The next song in the queue (contract `upNext`); optional for older test fakes. */
   upNext?: (next: UpNextInfo | null) => Promise<unknown>;
+  /** Request ids in queue order (first = next to play); optional for older test fakes. */
+  queueOrder?: (requestIds: string[]) => Promise<unknown>;
 }
 
 export interface SongRequestBridgeQueue {
@@ -66,6 +68,18 @@ export function pickUpNext(
   return item ? { title: item.track.title, artist: trackArtist(item.track) } : null;
 }
 
+/** Ids of the requests waiting in the queue, in play order, without repeats. */
+export function queueRequestOrder(
+  queue: ReadonlyArray<Pick<QueueItem, 'status' | 'request'>>
+): string[] {
+  const ids: string[] = [];
+  for (const q of queue) {
+    const id = q.request?.requestId;
+    if (id && q.status !== 'failed' && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
 interface TrackedRequest extends QueueRequestInfo {
   state: 'queued' | 'playing';
 }
@@ -81,6 +95,7 @@ export class SongRequestBridge {
   private onAirId: string | null = null;
   /** Last `upNext` sent (title + artist); null = nothing sent yet since requests turned on. */
   private sentUpNextKey: string | null = null;
+  private sentOrderKey: string | null = null;
   private pendingOnAir: { id: string; sinceMs: number; track: YouTubeTrack } | null = null;
   private readonly now: () => number;
 
@@ -98,7 +113,10 @@ export class SongRequestBridge {
   /** New snapshot from the main process: remember the tracked songs, run auto-approve. */
   async sync(snapshot: SongRequestsSnapshot): Promise<void> {
     this.active = snapshot.mode !== 'off';
-    if (!this.active) this.sentUpNextKey = null; // resend when requests turn back on
+    if (!this.active) {
+      this.sentUpNextKey = null; // resend when requests turn back on
+      this.sentOrderKey = null;
+    }
     this.prefs = snapshot.prefs;
     this.desk = snapshot.desk ?? null;
     for (const req of snapshot.requests) {
@@ -197,6 +215,15 @@ export class SongRequestBridge {
     if (key === this.sentUpNextKey) return;
     this.sentUpNextKey = key;
     void this.deps.api.upNext?.(next ? { title: next.title, artist: next.artist } : null);
+  }
+
+  /** Reports the order of the requests in the queue; only a change is sent. */
+  observeQueueOrder(ids: string[]): void {
+    if (!this.active) return;
+    const key = ids.join(' ');
+    if (key === this.sentOrderKey) return;
+    this.sentOrderKey = key;
+    void this.deps.api.queueOrder?.(ids);
   }
 
   /** Request info for a queued/playing song (queue rows and the Screen 2 banner). */

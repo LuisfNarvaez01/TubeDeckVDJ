@@ -70,6 +70,8 @@ export interface TubeDeckAPI {
   getMediaCacheSettings: () => Promise<Result<MediaCacheSettings>>;
   onMediaCacheChanged: (cb: () => void) => () => void;
   invalidateStream: (videoId: string) => Promise<Result<DeckStreamEndpoints>>;
+  /** Fire and forget: resolves these songs in the background (queue order, or `front` for a hovered search result). */
+  warmStreams: (videoIds: string[], mode?: 'replace' | 'front') => void;
   getYtDlpStatus: () => Promise<Result<YtDlpStatus>>;
   ensureYtDlp: () => Promise<Result<YtDlpStatus>>;
   getSetting: <T>(key: string, fallback: T) => Promise<Result<T>>;
@@ -143,6 +145,8 @@ export interface TubeDeckAPI {
   decideRequest: (id: string, decision: SongRequestDecision) => Promise<Result<SongRequest>>;
   reportNowPlaying: (np: NowPlayingInfo) => Promise<Result<void>>;
   reportUpNext: (next: UpNextInfo | null) => Promise<Result<void>>;
+  /** Request ids in queue order (first = next to play). */
+  reportQueueOrder: (requestIds: string[]) => Promise<Result<void>>;
   setRequestPrefs: (patch: Partial<SongRequestPrefs>) => Promise<Result<SongRequestsSnapshot>>;
   setGuestPageSettings: (patch: Partial<GuestPageSettings>) => Promise<Result<SongRequestsSnapshot>>;
   sendRequestChat: (text: string) => Promise<Result<SongRequestsSnapshot>>;
@@ -199,6 +203,7 @@ const api: TubeDeckAPI = {
   getMediaCacheSettings: () => ipcRenderer.invoke(IPC_CHANNELS.DB_GET_SETTING, 'mediaCache', { maxGb: 5, saveVideo: true }),
   onMediaCacheChanged: (cb) => subscribeChannel(IPC_CHANNELS.MEDIA_CACHE_EVENT, cb),
   invalidateStream: (videoId) => ipcRenderer.invoke(IPC_CHANNELS.STREAM_INVALIDATE, videoId),
+  warmStreams: (videoIds, mode) => ipcRenderer.send(IPC_CHANNELS.STREAM_WARM, videoIds, mode),
   getYtDlpStatus: () => ipcRenderer.invoke(IPC_CHANNELS.YTDLP_STATUS),
   ensureYtDlp: () => ipcRenderer.invoke(IPC_CHANNELS.YTDLP_ENSURE),
   getSetting: (key, fallback) => ipcRenderer.invoke(IPC_CHANNELS.DB_GET_SETTING, key, fallback),
@@ -274,6 +279,7 @@ const api: TubeDeckAPI = {
   decideRequest: (id, decision) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_DECIDE, id, decision),
   reportNowPlaying: (np) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_NOW_PLAYING, np),
   reportUpNext: (next) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_UP_NEXT, next),
+  reportQueueOrder: (ids) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_QUEUE_ORDER, ids),
   setRequestPrefs: (patch) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_PREFS, patch),
   setGuestPageSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_PAGE_SETTINGS, patch),
   sendRequestChat: (text) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CHAT_SEND, text),

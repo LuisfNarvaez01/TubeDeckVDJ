@@ -243,6 +243,17 @@ export class DatabaseService {
     );
 
     this.applyMigration(3, 'ALTER TABLE track_metadata ADD COLUMN musical_key TEXT;');
+
+    this.applyMigration(
+      4,
+      `
+      CREATE TABLE IF NOT EXISTS stream_cache (
+        video_id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      `
+    );
   }
 
   private applyMigration(version: number, sql: string): void {
