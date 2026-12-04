@@ -1,3 +1,15 @@
+import type { MotionLevel } from '../motion/motionLevel';
+import {
+  breathe,
+  cardEnvelope,
+  easeOutCubic,
+  glowAlpha,
+  smoothBass,
+  stepPresence,
+  sweepProgress,
+  sweepX
+} from './motionMath';
+
 export type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 export type VideoFramePreset =
   | 'none'
@@ -177,6 +189,17 @@ export class OverlayCompositor {
   private marqueeOffsetPx = 0;
   private lastMarqueeTickMs: number | null = null;
 
+  /** Motion setting (see motion/motionLevel.ts): "completo" animates, "suave" only fades, "apagado" nothing. */
+  private motionLevel: MotionLevel = 'completo';
+  /** Smoothed low band of the audio on air, drives the edge glow. */
+  private bassSmooth = 0;
+  private bassInput = 0;
+  private idleScreen = false;
+  private lastRenderMs: number | null = null;
+  /** 0..1 presence of the QR card, so it eases in and out instead of popping. */
+  private qrPresence = 0;
+  private qrExit: { image: CanvasImageSource; caption: string; venue: string; logo: CanvasImageSource | null } | null = null;
+
   constructor(width = 1280, height = 720) {
     this.width = width;
     this.height = height;
@@ -341,6 +364,16 @@ export class OverlayCompositor {
     caption = 'Pide tu canción',
     venue: { name?: string; logo?: CanvasImageSource | null } = {}
   ): void {
+    if (!image && this.requestQr) {
+      this.qrExit = {
+        image: this.requestQr,
+        caption: this.requestQrCaption,
+        venue: this.requestQrVenue,
+        logo: this.requestQrLogo
+      };
+    } else if (image) {
+      this.qrExit = null;
+    }
     this.requestQr = image;
     this.requestQrCaption = caption.trim().slice(0, 32);
     this.requestQrVenue = (venue.name ?? '').trim().slice(0, 40);
@@ -362,6 +395,20 @@ export class OverlayCompositor {
 
   setReducedMotion(reduce: boolean): void {
     this.reducedMotion = reduce;
+  }
+
+  setMotionLevel(level: MotionLevel): void {
+    this.motionLevel = level;
+  }
+
+  getMotionLevel(): MotionLevel {
+    return this.motionLevel;
+  }
+
+  /** Per-frame inputs for the motion layer: low band (0..1) of the audio on air and whether both decks are empty. */
+  setMotionInput(bass: number, idle: boolean): void {
+    this.bassInput = Number.isFinite(bass) ? Math.min(1, Math.max(0, bass)) : 0;
+    this.idleScreen = idle;
   }
 
   /**
@@ -398,6 +445,85 @@ export class OverlayCompositor {
   isRequestBannerVisible(nowMs: number): boolean {
     const t = nowMs - this.requestBannerAtMs;
     return Boolean(this.requestBannerText) && t >= 0 && t <= this.requestBannerDurationMs;
+  }
+
+  /** Soft cyan/pink glow along the top and bottom edges that follows the bass, kept at low opacity. */
+  private renderBassGlow(ctx2d: CanvasRenderingContext2D): boolean {
+    const alpha = glowAlpha(this.bassSmooth);
+    if (alpha < 0.008 || typeof ctx2d.createLinearGradient !== 'function') return false;
+    const depth = Math.round(this.height * (0.1 + this.bassSmooth * 0.1));
+    ctx2d.save();
+    ctx2d.globalAlpha = alpha;
+    const bottom = ctx2d.createLinearGradient(0, this.height, 0, this.height - depth);
+    bottom.addColorStop(0, '#FF4FA8');
+    bottom.addColorStop(1, 'rgba(255, 79, 168, 0)');
+    ctx2d.fillStyle = bottom;
+    ctx2d.fillRect(0, this.height - depth, this.width, depth);
+    const top = ctx2d.createLinearGradient(0, 0, 0, depth * 0.7);
+    top.addColorStop(0, '#22E1F0');
+    top.addColorStop(1, 'rgba(34, 225, 240, 0)');
+    ctx2d.fillStyle = top;
+    ctx2d.fillRect(0, 0, this.width, depth * 0.7);
+    ctx2d.restore();
+    return true;
+  }
+
+  /** A narrow diagonal band of light crossing a card once, a moment after it appears. */
+  private renderCardSweep(
+    ctx2d: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    elapsedMs: number
+  ): void {
+    const p = sweepProgress(elapsedMs);
+    if (p < 0 || typeof ctx2d.createLinearGradient !== 'function') return;
+    const bandW = Math.round(h * 1.4);
+    const cx = x + sweepX(p, w, bandW);
+    ctx2d.save();
+    ctx2d.beginPath();
+    ctx2d.roundRect(x, y, w, h, radius);
+    ctx2d.clip();
+    const g = ctx2d.createLinearGradient(cx - bandW / 2, y, cx + bandW / 2, y + h * 0.4);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    g.addColorStop(0.5, 'rgba(255, 255, 255, 0.2)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx2d.fillStyle = g;
+    ctx2d.fillRect(cx - bandW / 2, y, bandW, h);
+    ctx2d.restore();
+  }
+
+  /** Waiting screen: the venue logo (or the Proyecta mark) centred, breathing slowly. */
+  private renderIdleScreen(ctx2d: CanvasRenderingContext2D, nowMs: number): boolean {
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    const b = this.motionLevel === 'completo' ? breathe(nowMs) : 0.5;
+    const scale = 1 + 0.04 * b;
+    ctx2d.save();
+    ctx2d.globalAlpha = 0.5 + 0.38 * b;
+    if (this.logoImg && this.logoImg.complete && this.logoImg.naturalWidth > 0) {
+      const boxW = Math.round(this.width * 0.22 * scale);
+      const boxH = Math.round(boxW * (this.logoImg.naturalHeight / this.logoImg.naturalWidth));
+      ctx2d.drawImage(this.logoImg, cx - boxW / 2, cy - boxH / 2, boxW, boxH);
+    } else {
+      ctx2d.textAlign = 'center';
+      ctx2d.textBaseline = 'middle';
+      ctx2d.fillStyle = '#F8FAFC';
+      ctx2d.font = `800 ${Math.round(64 * scale)}px Inter, sans-serif`;
+      ctx2d.fillText('Proyecta', cx, cy);
+      ctx2d.fillStyle = '#FF4FA8';
+      ctx2d.beginPath();
+      ctx2d.arc(cx - 14, cy + 52, 5, 0, Math.PI * 2);
+      ctx2d.fill();
+      ctx2d.fillStyle = '#22E1F0';
+      ctx2d.beginPath();
+      ctx2d.arc(cx + 2, cy + 52, 5, 0, Math.PI * 2);
+      ctx2d.fill();
+    }
+    ctx2d.restore();
+    return true;
   }
 
   private renderAudioVisualizer(
@@ -496,11 +622,25 @@ export class OverlayCompositor {
   ): boolean {
     ctx2d.clearRect(0, 0, this.width, this.height);
     let drewAnything = false;
+    const level = this.motionLevel;
+    const dtMs = this.lastRenderMs === null ? 16 : nowMs - this.lastRenderMs;
+    this.lastRenderMs = nowMs;
+    this.bassSmooth = smoothBass(this.bassSmooth, this.bassInput, dtMs);
+    this.qrPresence = level === 'apagado'
+      ? (this.requestQr ? 1 : 0)
+      : stepPresence(this.qrPresence, this.requestQr !== null, dtMs);
+
     if (audioVisualizer?.active) {
       this.renderAudioVisualizer(ctx2d, nowMs, audioVisualizer);
       drewAnything = true;
     }
     if (this.renderVideoFrame(ctx2d)) {
+      drewAnything = true;
+    }
+    if (this.idleScreen && !audioVisualizer?.active && this.renderIdleScreen(ctx2d, nowMs)) {
+      drewAnything = true;
+    }
+    if (level === 'completo' && this.renderBassGlow(ctx2d)) {
       drewAnything = true;
     }
 
@@ -569,16 +709,15 @@ export class OverlayCompositor {
     // 4. Track OSD banner
     const elapsedOsd = nowMs - this.osdTriggeredAtMs;
     if (this.config.osd.enabled && elapsedOsd >= 0 && elapsedOsd <= this.config.osd.durationMs && this.osdTitle) {
-      const fadeIn = Math.min(1, elapsedOsd / 350);
-      const fadeOut = Math.min(1, (this.config.osd.durationMs - elapsedOsd) / 450);
-      const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
+      const env = cardEnvelope(elapsedOsd, this.config.osd.durationMs, level, 420, 450);
+      const alpha = env.alpha;
 
       ctx2d.save();
       ctx2d.globalAlpha = alpha;
       const boxW = Math.min(this.width - 80, 620);
       const boxH = 74;
       const x = 32;
-      const y = this.height - boxH - 58;
+      const y = this.height - boxH - 58 + env.rise * 16;
       ctx2d.fillStyle = 'rgba(8, 9, 12, 0.88)';
       ctx2d.beginPath();
       ctx2d.roundRect(x, y, boxW, boxH, 10);
@@ -596,6 +735,7 @@ export class OverlayCompositor {
       ctx2d.fillStyle = '#94A3B8';
       ctx2d.font = '400 13px Inter, sans-serif';
       ctx2d.fillText(this.osdChannel, x + 16, y + 52);
+      if (level === 'completo') this.renderCardSweep(ctx2d, x, y, boxW, boxH, 10, elapsedOsd);
       ctx2d.restore();
       drewAnything = true;
     }
@@ -607,7 +747,7 @@ export class OverlayCompositor {
         this.config.osd.enabled && elapsedOsd >= 0 && elapsedOsd <= this.config.osd.durationMs && Boolean(this.osdTitle);
       const t = Math.max(0, nowMs - this.upNextChangedAtMs);
       const ease = this.upNextVisible ? 1 - Math.pow(1 - Math.min(1, t / UP_NEXT_FADE_IN_MS), 3) : 1;
-      const slide = this.reducedMotion ? 0 : (1 - ease) * 28;
+      const slide = this.reducedMotion || level !== 'completo' ? 0 : (1 - ease) * 28;
       const boxH = 62;
       const maxBoxW = Math.min(this.width - 64, 560);
       const textX = 22;
@@ -646,14 +786,19 @@ export class OverlayCompositor {
 
     // 5. Song-request QR card: venue logo (or name), the QR, the call to action and a small
     //    "Proyecta · Lantify" signature, in a free corner
-    if (this.requestQr) {
+    const qrImage = this.requestQr ?? this.qrExit?.image ?? null;
+    if (qrImage && this.qrPresence > 0.003) {
+      const qrCaption = this.requestQr ? this.requestQrCaption : this.qrExit?.caption ?? '';
+      const qrVenue = this.requestQr ? this.requestQrVenue : this.qrExit?.venue ?? '';
+      const qrLogo = this.requestQr ? this.requestQrLogo : this.qrExit?.logo ?? null;
+      const qrEase = easeOutCubic(this.qrPresence);
       const size = Math.round(Math.min(this.width, this.height) * 0.2);
       const pad = 10;
       const boxW = size + pad * 2;
-      const logo = this.requestQrLogo;
-      const venue = this.requestQrVenue;
+      const logo = qrLogo;
+      const venue = qrVenue;
       const headH = logo ? Math.round(size * 0.26) + 8 : venue ? 26 : 0;
-      const captionH = this.requestQrCaption ? 24 : 0;
+      const captionH = qrCaption ? 24 : 0;
       const footH = 16;
       const boxH = pad + headH + size + captionH + footH + 6;
       const corner = this.requestQrCorner();
@@ -664,7 +809,9 @@ export class OverlayCompositor {
       if (corner.startsWith('top') && this.config.marquee.enabled && this.config.marquee.position === 'top') {
         y += 48;
       }
+      if (level === 'completo') y += (corner.startsWith('bottom') ? 1 : -1) * (1 - qrEase) * 18;
       ctx2d.save();
+      ctx2d.globalAlpha = qrEase;
       ctx2d.shadowColor = 'rgba(0, 0, 0, 0.35)';
       ctx2d.shadowBlur = 18;
       ctx2d.fillStyle = '#FFFFFF';
@@ -694,12 +841,12 @@ export class OverlayCompositor {
         cy += headH;
       }
       ctx2d.imageSmoothingEnabled = false;
-      ctx2d.drawImage(this.requestQr, x + pad, cy, size, size);
+      ctx2d.drawImage(qrImage, x + pad, cy, size, size);
       cy += size;
-      if (this.requestQrCaption) {
+      if (qrCaption) {
         ctx2d.fillStyle = '#0B0B0D';
         ctx2d.font = '700 15px Inter, sans-serif';
-        ctx2d.fillText(this.requestQrCaption, x + boxW / 2, cy + captionH / 2 + 2, boxW - 12);
+        ctx2d.fillText(qrCaption, x + boxW / 2, cy + captionH / 2 + 2, boxW - 12);
         cy += captionH;
       }
       // Signature: tiny, grey, with the brand dots (pink record, cyan screen)
@@ -726,9 +873,9 @@ export class OverlayCompositor {
     //    cyan→pink edge, a small live equaliser, "PEDIDA POR" and the guest's name
     if (this.isRequestBannerVisible(nowMs)) {
       const t = nowMs - this.requestBannerAtMs;
-      const enter = Math.min(1, t / 420);
-      const ease = 1 - Math.pow(1 - enter, 3);
-      const alpha = Math.max(0, Math.min(1, t / 300, (this.requestBannerDurationMs - t) / 450));
+      const env = cardEnvelope(t, this.requestBannerDurationMs, level, 420, 450);
+      const ease = 1 - env.rise;
+      const alpha = env.alpha;
       ctx2d.save();
       ctx2d.globalAlpha = alpha;
       ctx2d.textBaseline = 'alphabetic';
@@ -740,7 +887,7 @@ export class OverlayCompositor {
       const boxH = 68;
       const iconW = 56;
       const boxW = Math.min(this.width - 64, Math.max(nameW, labelW) + iconW + 36);
-      const x = 32 - (1 - ease) * 40;
+      const x = 32 - (1 - ease) * (level === 'completo' ? 40 : 0);
       const y = this.height - 74 - 58 - boxH - 14;
       // Card
       ctx2d.fillStyle = 'rgba(8, 9, 12, 0.9)';

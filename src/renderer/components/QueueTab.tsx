@@ -345,7 +345,7 @@ export function QueueTab({
                     setDragIdx(null);
                     setOverIdx(null);
                   }}
-                  className={`group flex gap-2 rounded-md p-1.5 transition-colors duration-150 hover:bg-raised focus-within:bg-raised ${
+                  className={`px-queue-item group flex gap-2 rounded-md p-1.5 transition-colors duration-150 hover:bg-raised focus-within:bg-raised ${
                     overIdx === idx ? 'bg-raised-2 shadow-[inset_0_2px_0_#22E1F0]' : ''
                   } ${dragIdx === idx ? 'opacity-50' : ''}`}
                 >
@@ -378,7 +378,7 @@ export function QueueTab({
                       <span className="absolute inset-x-0 bottom-0 h-0.5 bg-live" aria-hidden="true" />
                     ) : item.status === 'pending' || item.status === 'preloading' ? (
                       <span
-                        className={`absolute inset-x-0 bottom-0 border-b border-dashed ${
+                        className={`px-resolving absolute inset-x-0 bottom-0 border-b border-dashed ${
                           item.status === 'preloading' ? 'border-live/80' : 'border-ink/35'
                         }`}
                         aria-hidden="true"
