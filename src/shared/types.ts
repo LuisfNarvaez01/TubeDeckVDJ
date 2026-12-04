@@ -22,6 +22,18 @@ export interface YouTubeTrack {
   artists?: string[];
   /** Human-readable reason shown on radio suggestions, e.g. "Porque escuchaste X". */
   recommendReason?: string;
+  /** Official upload (YouTube Music song or verified artist channel). Used by the Automix quality filter. */
+  official?: boolean;
+}
+
+/** What the Automix learns from this venue: the same weekday/hour, songs ever played, and taste. */
+export interface AutomixInsights {
+  /** Most played here on this weekday within ±1 h, last 8 weeks. */
+  slotTracks: Array<{ videoId: string; title: string; channel: string; plays: number }>;
+  /** Every song that ever played here (capped). */
+  knownVideoIds: string[];
+  /** Artist key to affinity from likes, skips and completions. */
+  affinity: Record<string, number>;
 }
 
 /** Explicit and implicit feedback signals that feed the local taste model. */

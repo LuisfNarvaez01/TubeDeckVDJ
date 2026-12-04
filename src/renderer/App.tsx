@@ -1394,6 +1394,10 @@ export function App(): ReactElement {
                       : window.tubedeckAPI?.getRelatedTracks(seedVideoId, excludeIds));
                     return res?.success ? res.data : [];
                   },
+                  getAutomixInsights: async () => {
+                    const res = await window.tubedeckAPI?.getAutomixInsights?.();
+                    return res?.success ? res.data : null;
+                  },
                   isOffline: () => offlineRef.current,
                   getFallbackTracks: () => {
                     const l = useLibraryStore.getState();

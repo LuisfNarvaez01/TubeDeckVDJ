@@ -1,0 +1,131 @@
+import type { AutomixInsights, YouTubeTrack } from '../../../shared/types';
+import { genreOf, isNeighbour, type Genre } from './genreOf';
+import { MIN_VIEWS, isOfficial, passesQuality } from './qualityFilter';
+import { parseViews } from './parseViews';
+
+export const FAMOUS_VIEWS = 10_000_000;
+export const NOVELTY_RATE = 0.2;
+export const SONG_REPEAT_MS = 3 * 60 * 60 * 1000;
+export const ARTIST_GAP = 4;
+
+export interface PlayedRef {
+  videoId: string;
+  title: string;
+  channel: string;
+  artists?: string[];
+  genre: Genre;
+}
+
+export interface ScoreContext {
+  /** Songs on air so far, newest last. */
+  recent: PlayedRef[];
+  /** Songs in a row of the current genre needed before turning to a neighbour (4 to 6). */
+  runTarget: number;
+  /** When each song last played, by video id (this session). */
+  lastPlayedAt: Map<string, number>;
+  insights: Pick<AutomixInsights, 'knownVideoIds' | 'affinity'> | null;
+  now: number;
+  /** True after the pool came back empty once: the run length rule is waived. */
+  relaxRun?: boolean;
+}
+
+export interface Scored {
+  accepted: boolean;
+  score: number;
+  reason: string;
+  genre: Genre;
+  novel: boolean;
+}
+
+export const artistKey = (name: string): string =>
+  name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\s*-\s*topic$/, '')
+    .replace(/vevo$/, '')
+    .replace(/\s*(official|oficial)$/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+const artistsOf = (t: Pick<YouTubeTrack, 'channel' | 'artists'>): string[] =>
+  (t.artists?.length ? t.artists : (t.channel ?? '').split(/\s*(?:,|&| x | y | feat\.? | ft\.? )\s*/i))
+    .map(artistKey)
+    .filter((k) => k.length >= 2);
+
+/** Genre of the current run and how long it has lasted. */
+export function currentRun(recent: PlayedRef[]): { genre: Genre; length: number } {
+  const last = recent[recent.length - 1];
+  if (!last) return { genre: 'otros', length: 0 };
+  let length = 0;
+  for (let i = recent.length - 1; i >= 0 && recent[i].genre === last.genre; i--) length++;
+  return { genre: last.genre, length };
+}
+
+export function affinityOf(track: YouTubeTrack, affinity: Record<string, number> | undefined): number {
+  if (!affinity) return 0;
+  return artistsOf(track).reduce((sum, k) => sum + (affinity[k] ?? 0), 0);
+}
+
+export function isKnown(track: YouTubeTrack, ctx: Pick<ScoreContext, 'insights' | 'recent'>): boolean {
+  return (
+    ctx.recent.some((r) => r.videoId === track.videoId) ||
+    (ctx.insights?.knownVideoIds.includes(track.videoId) ?? false)
+  );
+}
+
+/** Pure decision for one automix candidate: accepted or not, with a score to rank the accepted ones. */
+export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
+  const run = currentRun(ctx.recent);
+  const genre = genreOf(track, run.genre);
+  const no = (reason: string): Scored => ({ accepted: false, score: -Infinity, reason, genre, novel: false });
+
+  if (!passesQuality(track)) return no('calidad');
+
+  const playedAt = ctx.lastPlayedAt.get(track.videoId);
+  if (playedAt !== undefined && ctx.now - playedAt < SONG_REPEAT_MS) return no('repetida');
+  const mine = new Set(artistsOf(track));
+  for (const r of ctx.recent.slice(-ARTIST_GAP)) {
+    if (r.videoId === track.videoId || artistsOf(r).some((k) => mine.has(k))) return no('artista reciente');
+  }
+
+  if (ctx.recent.length > 0) {
+    if (!isNeighbour(run.genre, genre)) return no('género lejano');
+    if (genre !== run.genre && run.genre !== 'otros' && genre !== 'otros' && !ctx.relaxRun && run.length < ctx.runTarget) {
+      return no('aún no toca girar');
+    }
+  }
+
+  const aff = affinityOf(track, ctx.insights?.affinity);
+  if (aff <= -3) return no('el DJ lo evita');
+
+  const views = parseViews(track.viewsText) ?? 0;
+  const official = isOfficial(track);
+  const novel =
+    !isKnown(track, ctx) && (views >= FAMOUS_VIEWS || (official && views >= MIN_VIEWS));
+  let score = 0.5;
+  if (genre === run.genre) score += 0.15;
+  if (official) score += 0.1;
+  score += Math.min(0.15, Math.max(0, Math.log10(Math.max(views, 1) / MIN_VIEWS)) * 0.05);
+  score += Math.max(-0.3, Math.min(0.3, aff / 10));
+  return { accepted: true, score, reason: 'ok', genre, novel };
+}
+
+/**
+ * Picks the next song of the pool: about 20 % of the time a famous song that never played
+ * here, otherwise the best scored. Null when nothing is accepted.
+ */
+export function pickBest(
+  ctx: ScoreContext,
+  pool: YouTubeTrack[],
+  random: () => number
+): { track: YouTubeTrack; scored: Scored } | null {
+  const ranked = pool
+    .map((track) => ({ track, scored: scoreCandidate(ctx, track) }))
+    .filter((r) => r.scored.accepted)
+    .sort((a, b) => b.scored.score - a.scored.score);
+  if (ranked.length === 0) return null;
+  const wantNovel = random() < NOVELTY_RATE;
+  const preferred = ranked.filter((r) => r.scored.novel === wantNovel);
+  return (preferred.length > 0 ? preferred : ranked)[0];
+}

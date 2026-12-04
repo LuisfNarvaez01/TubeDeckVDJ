@@ -11,7 +11,7 @@ interface RawSearchResult {
   video_id?: string;
   id?: string;
   title?: { toString(): string } | string;
-  author?: { name?: string };
+  author?: { name?: string; is_verified?: boolean; is_verified_artist?: boolean };
   duration?: { seconds?: number };
   length_text?: { toString(): string } | string;
   short_view_count?: { toString(): string } | string;
@@ -135,6 +135,7 @@ export function normalizeMusicPanelItem(item: RawMusicPanelItem): YouTubeTrack |
       : chosen.thumbnail?.[chosen.thumbnail.length - 1]?.url ??
         `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
     isLive: false,
+    official: true,
     ...(artists.length > 0 ? { artists } : {})
   };
 }
@@ -264,7 +265,8 @@ function normalizeTrack(node: RawSearchResult): YouTubeTrack | null {
     thumbnailUrl: pickBestThumbnail(node, videoId),
     isLive: false,
     ...(viewsText ? { viewsText } : {}),
-    ...(publishedText ? { publishedText } : {})
+    ...(publishedText ? { publishedText } : {}),
+    ...(node.author?.is_verified_artist || node.author?.is_verified ? { official: true } : {})
   };
 }
 

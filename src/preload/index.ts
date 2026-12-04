@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipcChannels';
 import type {
+  AutomixInsights,
   DjSuggestionRequest,
   DjSuggestions,
   MediaCacheSettings,
@@ -118,6 +119,7 @@ export interface TubeDeckAPI {
   checkNetwork: () => Promise<Result<NetworkStatus>>;
   onNetworkStatus: (cb: (status: NetworkStatus) => void) => () => void;
   getHistoryTasteProfile: () => Promise<Result<HistoryTasteProfile>>;
+  getAutomixInsights: () => Promise<Result<AutomixInsights>>;
   startBatchDownload: (
     sessionId: string,
     format: 'video' | 'audio'
@@ -255,6 +257,7 @@ const api: TubeDeckAPI = {
   checkNetwork: () => ipcRenderer.invoke(IPC_CHANNELS.NET_CHECK),
   onNetworkStatus: (cb) => subscribeChannel(IPC_CHANNELS.NET_EVENT, cb),
   getHistoryTasteProfile: () => ipcRenderer.invoke(IPC_CHANNELS.HISTORY_TASTE_PROFILE),
+  getAutomixInsights: () => ipcRenderer.invoke(IPC_CHANNELS.AUTOMIX_INSIGHTS),
   startBatchDownload: (sessionId, format) =>
     ipcRenderer.invoke(IPC_CHANNELS.HISTORY_BATCH_DOWNLOAD, sessionId, format),
   cancelBatchDownload: () => ipcRenderer.invoke(IPC_CHANNELS.HISTORY_BATCH_DOWNLOAD_CANCEL),

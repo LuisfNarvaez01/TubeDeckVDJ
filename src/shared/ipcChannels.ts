@@ -29,6 +29,7 @@ export const IPC_CHANNELS = {
   HISTORY_GET_ENTRIES: 'history:get-entries',
   HISTORY_EXPORT_SESSION: 'history:export-session',
   HISTORY_TASTE_PROFILE: 'history:taste-profile',
+  AUTOMIX_INSIGHTS: 'automix:insights',
   HISTORY_BATCH_DOWNLOAD: 'history:batch-download',
   HISTORY_BATCH_DOWNLOAD_CANCEL: 'history:batch-download-cancel',
   HISTORY_BATCH_OPEN_FOLDER: 'history:batch-open-folder',
