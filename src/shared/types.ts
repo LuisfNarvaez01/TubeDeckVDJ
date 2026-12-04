@@ -505,3 +505,90 @@ export interface UpNextInfo {
   title: string;
   artist: string;
 }
+
+// ---------------------------------------------------------------- Karaoke (3.8, bloque D)
+
+export const KARAOKE_REACTION_IDS = ['clap', 'fire', 'heart', 'mic', 'hands', 'star', 'party', 'love'] as const;
+export type KaraokeReactionId = (typeof KARAOKE_REACTION_IDS)[number];
+
+/** One switch per feature (Ajustes → Karaoke). */
+export interface KaraokeFlags {
+  lyrics: boolean;
+  singers: boolean;
+  scoring: boolean;
+  duel: boolean;
+  reactions: boolean;
+  pitch: boolean;
+  vocalRemove: boolean;
+  preferKaraoke: boolean;
+  recap: boolean;
+}
+
+export type KaraokeSingerState = 'waiting' | 'accepted' | 'singing' | 'done' | 'rejected';
+
+export interface KaraokeSinger {
+  id: string;
+  origin: SongRequestOrigin;
+  externalId: string;
+  name: string;
+  table: string;
+  query: string;
+  /** Video of the request once the DJ picked it (null while unknown). */
+  videoId: string | null;
+  state: KaraokeSingerState;
+  score: number | null;
+  createdAt: number;
+}
+
+export interface KaraokeVoting {
+  kind: 'stars' | 'duel';
+  endsAt: number;
+  a?: string;
+  b?: string;
+}
+
+export interface KaraokeResult {
+  id: string;
+  kind: 'score' | 'duel';
+  at: number;
+  singer?: string;
+  score?: number | null;
+  source?: 'mic' | 'audience';
+  a?: string;
+  b?: string;
+  votesA?: number;
+  votesB?: number;
+  winner?: 'a' | 'b' | 'tie';
+}
+
+export interface KaraokeRecap {
+  at: number;
+  top: Array<{ name: string; score: number }>;
+  songs: Array<{ title: string; count: number }>;
+}
+
+export interface KaraokeSnapshot {
+  flags: KaraokeFlags;
+  singers: KaraokeSinger[];
+  current: { singerId: string; countdownEndsAt: number } | null;
+  duel: { aId: string; bId: string } | null;
+  voting: KaraokeVoting | null;
+  /** No input device or permission denied: the audience gives the score. */
+  noMic: boolean;
+  micDeviceId: string;
+  result: KaraokeResult | null;
+  ranking: Array<{ name: string; score: number }>;
+  recap: KaraokeRecap | null;
+}
+
+export interface KaraokeReactionEvent {
+  id: KaraokeReactionId;
+  at: number;
+}
+
+export interface KaraokeLyricsResult {
+  found: boolean;
+  /** LRC text with timestamps. */
+  synced: string | null;
+  offsetMs: number;
+}

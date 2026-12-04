@@ -5,6 +5,7 @@ import { currentCandidate } from '../dj/SongRequestBridge';
 import { activeQr, tableLabel, useSongRequestStore } from '../store/useSongRequestStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { formatTrackDuration } from './SearchBrowserTab';
+import { KaraokeSingersPanel } from './KaraokeSingersPanel';
 
 interface RequestsTabProps {
   onApprove: (req: SongRequest) => void;
@@ -184,6 +185,7 @@ export function RequestsTab({
       ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+        <KaraokeSingersPanel />
         {open.length === 0 ? (
           <div className="flex flex-col items-start gap-1 rounded-lg bg-surface p-3">
             <Inbox className="h-4 w-4 text-faint" aria-hidden="true" />

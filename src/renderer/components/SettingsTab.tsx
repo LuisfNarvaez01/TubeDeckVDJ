@@ -11,6 +11,7 @@ import {
   UserRound,
   Music2,
   SquarePlay,
+  Mic,
   type LucideIcon
 } from 'lucide-react';
 import type { MidiMapping, VideoQualityPreference } from '../../shared/types';
@@ -19,6 +20,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { YouTubeAccountCard } from './YouTubeAccess';
 import { MediaCacheCard } from './MediaCacheCard';
 import { SongRequestsCard } from './SongRequestsCard';
+import { KaraokeSettings } from './KaraokeSettings';
 import { AccountCard, BoothCard, VenueBrandCard } from './SettingsAccount';
 
 interface SettingsTabProps {
@@ -49,11 +51,12 @@ const MIDI_CONTROLS: Array<{ key: string; label: string; mode: MidiLearnMode }> 
   { key: 'video.autoTransition', label: 'Transición Auto Video', mode: 'trigger' }
 ];
 
-type SectionId = 'cuenta' | 'cabina' | 'audio' | 'video' | 'youtube' | 'midi' | 'acerca';
+type SectionId = 'cuenta' | 'cabina' | 'karaoke' | 'audio' | 'video' | 'youtube' | 'midi' | 'acerca';
 
 const SECTIONS: Array<{ id: SectionId; label: string; hint: string; icon: LucideIcon }> = [
   { id: 'cuenta', label: 'Cuenta', hint: 'Tu cuenta de Lantify y este computador.', icon: UserRound },
   { id: 'cabina', label: 'Cabina y pedidos', hint: 'Pedidos de canciones, la caja y lo que se ve en Pantalla 2.', icon: Music2 },
+  { id: 'karaoke', label: 'Karaoke', hint: 'Letra, turnos, puntaje, reacciones, tono y quitar voz. Cada función tiene su interruptor.', icon: Mic },
   { id: 'audio', label: 'Audio', hint: 'Parlantes y audífonos.', icon: Volume2 },
   { id: 'video', label: 'Video y pantallas', hint: 'Resolución, calidad de YouTube y monitores.', icon: Monitor },
   { id: 'youtube', label: 'YouTube y caché', hint: 'Acceso a YouTube y canciones guardadas en este computador.', icon: SquarePlay },
@@ -147,6 +150,12 @@ export function SettingsTab({
             <BoothCard />
             <SongRequestsCard />
             <VenueBrandCard />
+          </Stack>
+        ) : null}
+
+        {section === 'karaoke' ? (
+          <Stack>
+            <KaraokeSettings />
           </Stack>
         ) : null}
 

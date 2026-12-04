@@ -52,6 +52,9 @@ import { MixerCenter } from './components/MixerCenter';
 import { OverlayControls } from './components/OverlayControls';
 import { QueueTab } from './components/QueueTab';
 import { RequestsTab } from './components/RequestsTab';
+import { getKaraokeController } from './karaoke/KaraokeController';
+import { attachKaraokeEngine } from './karaoke/karaokeAudio';
+import { useKaraokeBridge } from './karaoke/useKaraokeBridge';
 import { currentCandidate, pickUpNext, SongRequestBridge } from './dj/SongRequestBridge';
 import { activeQr, pendingRequestCount, tableLabel, useSongRequestStore } from './store/useSongRequestStore';
 import { SearchBrowserTab } from './components/SearchBrowserTab';
@@ -402,13 +405,23 @@ export function App(): ReactElement {
   const compositorRef = useRef<WebGLVideoCompositor | null>(null);
   const fxPipelineRef = useRef(new VideoFxPipeline());
   const overlayCompRef = useRef(new OverlayCompositor(1280, 720));
+  useKaraokeBridge();
+  // Karaoke cards (lyrics, singers, score, reactions) are drawn by the overlay on Screen 2
+  useEffect(() => {
+    const layer = getKaraokeController().layer;
+    overlayCompRef.current.setExtraLayer((c, n, w, h) => layer.draw(c, n, w, h));
+    return () => overlayCompRef.current.setExtraLayer(null);
+  }, []);
   /** The song after the one on air (phone page "Sigue" and the Screen 2 "A continuación" cue). */
   const upNextSongRef = useRef<UpNextInfo | null>(null);
   // "Reducir movimiento" in Windows: the Screen 2 cues fade without sliding
   useEffect(() => {
     const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
     if (!mq) return;
-    const apply = (): void => overlayCompRef.current.setReducedMotion(mq.matches);
+    const apply = (): void => {
+      overlayCompRef.current.setReducedMotion(mq.matches);
+      getKaraokeController().layer.setReducedMotion(mq.matches);
+    };
     apply();
     mq.addEventListener?.('change', apply);
     return () => mq.removeEventListener?.('change', apply);
@@ -478,6 +491,14 @@ export function App(): ReactElement {
 
     const dsp = dspRef.current;
     await dsp.init();
+    attachKaraokeEngine(dsp);
+    getKaraokeController().attachAudio((deck) => {
+      const an = dsp.getDeckKeyAnalyser(deck);
+      if (!an) return null;
+      const db = new Float32Array(an.frequencyBinCount);
+      an.getFloatFrequencyData(db);
+      return { db, sampleRate: dsp.getSampleRate(), fftSize: an.fftSize };
+    });
     const { masterDest, cueDest } = dsp.getOutputDestinations();
 
     if (masterSinkAudioRef.current && masterSinkAudioRef.current.srcObject !== masterDest.stream) {
@@ -1220,6 +1241,22 @@ export function App(): ReactElement {
             }
           }
           const requestStarted = requestBridge.observeOnAir(loudest, Date.now());
+          {
+            const kd = loudestDeck ? useDeckStore.getState().decks[loudestDeck] : null;
+            getKaraokeController().tick(
+              now,
+              loudest && loudestDeck && kd
+                ? {
+                    videoId: loudest.videoId,
+                    title: loudest.title,
+                    artist: loudest.artists?.[0] ?? loudest.channel,
+                    deck: loudestDeck,
+                    timeSec: kd.currentTimeSec,
+                    durationSec: kd.durationSec
+                  }
+                : null
+            );
+          }
           // What follows: re-read twice a second (queue edits, a new song on air, a hand-loaded deck)
           if (now - lastUpNextCheck >= 500) {
             lastUpNextCheck = now;

@@ -242,6 +242,18 @@ export class LocalRequestServer implements RequestConnector {
         const client = (body as { client?: unknown })?.client;
         return this.reply(res, await gateway.request('local', body, clientKeyOf(address, client)));
       }
+      if (req.method === 'POST' && (path === '/api/react' || path === '/api/vote')) {
+        const raw = await readBody(req, MAX_BODY_BYTES);
+        let body: unknown = null;
+        try {
+          body = raw === null ? null : JSON.parse(raw);
+        } catch {
+          body = null;
+        }
+        if (body === null || typeof body !== 'object') return this.reply(res, { status: 400, body: { error: 'Datos no válidos' } });
+        const key = clientKeyOf(address, (body as { client?: unknown }).client);
+        return this.reply(res, path === '/api/react' ? gateway.react(key, body) : gateway.vote(key, body));
+      }
       const m = /^\/api\/requests\/([a-f0-9]{32})$/.exec(path);
       if (req.method === 'GET' && m) return this.reply(res, gateway.status('local', m[1]));
       return this.reply(res, { status: 404, body: { error: 'No encontrado' } });

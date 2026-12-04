@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import type { ChatMessage, CloudConnection, CloudRequestStatus, NowPlayingInfo, UpNextInfo } from '../../shared/types';
 import type { GuestGateway } from './GuestGateway';
+import type { KaraokeService } from './karaoke/KaraokeService';
 import { buildQrSheet, qrImages } from './requestQr';
 import type { RequestConnector, RequestStatusUpdate, SettingsStore, SongRequestsService } from './SongRequestsService';
 
@@ -59,6 +60,7 @@ interface StoredCloud {
 export interface CloudMusicDeps {
   hub: SongRequestsService;
   gateway: GuestGateway;
+  karaoke?: KaraokeService;
   settings: SettingsStore;
   http: MusicHttp;
   openSocket: (url: string) => HostSocket;
@@ -107,6 +109,8 @@ export class CloudMusicConnector implements RequestConnector {
   private wanted = false;
   private chat: ChatMessage[] = [];
   private lastDesk = '';
+  private lastKaraokeInfo = '';
+  private lastKaraokeTurns = '';
   private qrSvg: string | null = null;
   private qrPng: string | null = null;
   private readonly apiBase: string;
@@ -125,6 +129,26 @@ export class CloudMusicConnector implements RequestConnector {
     deps.hub.registerConnector(this);
     deps.hub.onPageChange(() => this.sendInfo());
     deps.hub.onChange(() => this.sendDesk());
+    deps.karaoke?.onInfoChange(() => this.onKaraokeChange());
+  }
+
+  /** Karaoke state changed: the phones' `info` and the singers' turn views follow (only when it differs). */
+  private onKaraokeChange(): void {
+    const info = JSON.stringify(this.deps.gateway.info().karaoke ?? null);
+    const turns = JSON.stringify(
+      this.deps.hub
+        .getRequests()
+        .filter((r) => r.origin === 'cloud')
+        .map((r) => [r.externalId, this.deps.gateway.withTurn('cloud', r.externalId, {})])
+    );
+    if (info !== this.lastKaraokeInfo) {
+      this.lastKaraokeInfo = info;
+      this.sendInfo();
+    }
+    if (turns !== this.lastKaraokeTurns) {
+      this.lastKaraokeTurns = turns;
+      this.pushOpenViews();
+    }
   }
 
   /** Linked to Lantify POS and connected: the POS can see the booth and chat. */
@@ -412,6 +436,14 @@ export class CloudMusicConnector implements RequestConnector {
       }
       case 'req':
         return this.onGuestRequest(frame);
+      case 'react': {
+        this.deps.gateway.react(typeof frame.client === 'string' ? frame.client.slice(0, 64) : null, { id: frame.id });
+        return;
+      }
+      case 'vote': {
+        this.deps.gateway.vote(typeof frame.client === 'string' ? frame.client.slice(0, 64) : null, { kind: frame.kind, value: frame.value });
+        return;
+      }
       case 'chat': {
         const p = ChatSchema.safeParse(frame.msg);
         if (!p.success || this.chat.some((m) => m.id === p.data.id)) return;
@@ -448,7 +480,7 @@ export class CloudMusicConnector implements RequestConnector {
     for (const r of this.deps.hub.getRequests()) {
       if (r.origin !== 'cloud') continue;
       const view = this.deps.hub.view('cloud', r.externalId);
-      if (view) this.sendRaw({ t: 'view', view });
+      if (view) this.sendRaw({ t: 'view', view: this.deps.gateway.withTurn('cloud', r.externalId, view) });
     }
   }
 
@@ -512,7 +544,7 @@ export class CloudMusicConnector implements RequestConnector {
   reportStatus(externalId: string, _update: RequestStatusUpdate): void {
     // The hub already holds the new state; the relay caches what the phone will read.
     const view = this.deps.hub.view('cloud', externalId);
-    if (view) this.sendRaw({ t: 'view', view });
+    if (view) this.sendRaw({ t: 'view', view: this.deps.gateway.withTurn('cloud', externalId, view) });
   }
 
   reportNowPlaying(_np: NowPlayingInfo): void {

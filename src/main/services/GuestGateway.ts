@@ -8,6 +8,8 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import type { GuestTrack, SongRequestOrigin, YouTubeTrack } from '../../shared/types';
 import { passesSongFilter } from './RecommendationEngine';
+import type { KaraokeService } from './karaoke/KaraokeService';
+import { maskProfanity } from './karaoke/profanityFilter';
 import type { SongRequestsService } from './SongRequestsService';
 import type { TasteSnapshot } from './TasteFeedbackService';
 
@@ -34,7 +36,8 @@ const RequestBodySchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{11}$/)
       .optional(),
-    query: z.string().trim().max(120).optional().default('')
+    query: z.string().trim().max(120).optional().default(''),
+    singer: z.object({ name: z.string().max(60), table: z.string().trim().max(40).optional() }).optional()
   })
   .refine((b) => Boolean(b.videoId) || b.query.length >= 2, { message: 'Escribe el nombre de la canción' });
 
@@ -42,6 +45,7 @@ export interface GuestGatewayDeps {
   hub: SongRequestsService;
   search: (query: string) => Promise<YouTubeTrack[]>;
   getTasteSnapshot: () => Pick<TasteSnapshot, 'dislikedVideoIds' | 'blockedNames'>;
+  karaoke?: KaraokeService;
   now?: () => number;
 }
 
@@ -72,7 +76,8 @@ export class GuestGateway {
       venueName: page.venueName,
       accepting: this.deps.hub.getMode() !== 'off',
       nowPlaying: np ? { title: np.title, artist: np.artist } : null,
-      upNext: next ? { title: next.title, artist: next.artist } : null
+      upNext: next ? { title: next.title, artist: next.artist } : null,
+      karaoke: this.deps.karaoke?.info() ?? null
     };
   }
 
@@ -132,6 +137,14 @@ export class GuestGateway {
       return { status: 400, body: { error: 'Esa canción ya no está disponible. Búscala otra vez.' } };
     }
     const externalId = crypto.randomBytes(16).toString('hex');
+    const karaoke = this.deps.karaoke;
+    let singerQuery = query;
+    if (body.singer) {
+      if (!karaoke) return { status: 409, body: { error: 'Los turnos para cantar están cerrados.' } };
+      const reg = karaoke.registerSinger({ origin, externalId, name: body.singer.name, table: body.singer.table || body.table, query });
+      if (!reg.ok) return { status: reg.error.startsWith('Ese nombre') || reg.error.startsWith('Escribe') ? 400 : 409, body: { error: reg.error } };
+      if (!picked && karaoke.getFlags().preferKaraoke && !/karaoke/i.test(query)) singerQuery = `${query} karaoke`;
+    }
     client.lastAtMs = now;
     client.ids.push(externalId);
     this.clients.set(clientKey, client);
@@ -140,18 +153,39 @@ export class GuestGateway {
       {
         externalId,
         table: body.table,
-        guest: body.guest,
-        query,
+        guest: maskProfanity(body.guest),
+        query: singerQuery,
         createdAt: new Date(now).toISOString(),
         track: picked ?? undefined
       }
     ]);
-    return { status: 201, body: { ...(hub.view(origin, externalId) ?? { id: externalId, state: 'searching', query }) } };
+    return { status: 201, body: this.withTurn(origin, externalId, { ...(hub.view(origin, externalId) ?? { id: externalId, state: 'searching', query }) }) };
   }
 
   status(origin: SongRequestOrigin, externalId: string): GuestReply {
     const view = this.deps.hub.view(origin, externalId);
-    return view ? { status: 200, body: { ...view } } : { status: 404, body: { error: 'Pedido no encontrado' } };
+    return view ? { status: 200, body: this.withTurn(origin, externalId, { ...view }) } : { status: 404, body: { error: 'Pedido no encontrado' } };
+  }
+
+  /** A singer's request carries the turn (`position` 1 = next, `ahead` = singers before). */
+  withTurn<T extends object>(origin: SongRequestOrigin, externalId: string, view: T): T & { position?: number | null; ahead?: number | null } {
+    const turn = this.deps.karaoke?.singerView(origin, externalId);
+    return turn ? { ...view, position: turn.position, ahead: turn.ahead } : view;
+  }
+
+  /** Phone reaction (`POST api/react`). `clientKey` null = relay frame without device id. */
+  react(clientKey: string | null, rawBody: unknown): GuestReply {
+    const k = this.deps.karaoke;
+    if (!k) return { status: 409, body: { error: 'Las reacciones están apagadas.' } };
+    return k.react(clientKey, (rawBody as { id?: unknown } | null)?.id);
+  }
+
+  /** Phone vote (`POST api/vote`). */
+  vote(clientKey: string | null, rawBody: unknown): GuestReply {
+    const k = this.deps.karaoke;
+    if (!k) return { status: 409, body: { error: 'No hay una votación abierta.' } };
+    const b = (rawBody ?? {}) as { kind?: unknown; value?: unknown };
+    return k.castVote(clientKey, b.kind, b.value);
   }
 
   private remember(t: YouTubeTrack): void {

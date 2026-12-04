@@ -33,6 +33,8 @@ import { isPrivateRequestSetting } from '../services/SongRequestsService';
 import { LocalSettingsPatchSchema } from '../services/LocalRequestServer';
 import { GuestPageSettingsSchema } from '../services/SongRequestsService';
 import type { SongRequestsModule } from '../services/songRequestsModule';
+import type { KaraokeModule } from '../services/karaoke/karaokeModule';
+import { registerKaraokeHandlers } from './registerKaraokeHandlers';
 import { LOGO_DATA_URL, MAX_LOGO_DATA_URL } from '../services/SongRequestsService';
 import { PROYECTA_SIGNUP_URL, type LantifyAccountService } from '../services/LantifyAccountService';
 
@@ -169,6 +171,7 @@ export interface MainServices {
   taste?: TasteFeedbackService;
   recommender?: RecommendationEngine;
   songRequests?: SongRequestsModule;
+  karaoke?: KaraokeModule;
   account?: LantifyAccountService;
 }
 
@@ -410,6 +413,7 @@ export function registerIpcHandlers(services: MainServices): void {
     if (!services.songRequests) throw new Error('Pedidos de canciones no disponibles');
     return services.songRequests;
   };
+  if (services.karaoke) registerKaraokeHandlers(services.karaoke);
   ipcMain.handle(IPC_CHANNELS.REQUESTS_SNAPSHOT, () => wrapResult(() => requireRequests().snapshot()));
   ipcMain.handle(IPC_CHANNELS.REQUESTS_SET_MODE, (_event, raw: unknown) =>
     wrapResult(() => requireRequests().setMode(RequestModeSchema.parse(raw)))

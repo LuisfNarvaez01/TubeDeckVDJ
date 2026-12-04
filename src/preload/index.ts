@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipcChannels';
 import type {
+  KaraokeFlags,
+  KaraokeLyricsResult,
+  KaraokeReactionEvent,
+  KaraokeSnapshot,
   DjSuggestionRequest,
   DjSuggestions,
   MediaCacheSettings,
@@ -137,6 +141,16 @@ export interface TubeDeckAPI {
   browseLocalDir: (dirPath: string, recursive?: boolean) => Promise<Result<LocalDirListing>>;
   addLocalFolderPath: (dirPath: string) => Promise<Result<{ folders: string[]; tracks: YouTubeTrack[] }>>;
   /** Guests' song requests: Lantify POS table QR, or Proyecta's own QR on the venue WiFi. */
+  karaokeSnapshot: () => Promise<Result<KaraokeSnapshot>>;
+  onKaraokeEvent: (cb: (snapshot: KaraokeSnapshot) => void) => () => void;
+  onKaraokeReaction: (cb: (ev: KaraokeReactionEvent) => void) => () => void;
+  setKaraokeFlags: (patch: Partial<KaraokeFlags>) => Promise<Result<KaraokeSnapshot>>;
+  karaokeAction: (action: Record<string, unknown>) => Promise<Result<KaraokeSnapshot>>;
+  setKaraokeMic: (v: { deviceId?: string; noMic?: boolean }) => Promise<Result<KaraokeSnapshot>>;
+  getKaraokeLyrics: (q: { videoId: string; title: string; artist: string; durationSec: number }) => Promise<Result<KaraokeLyricsResult>>;
+  setKaraokeLyricsOffset: (videoId: string, offsetMs: number) => Promise<Result<number>>;
+  /** Song on air (an accepted singer's turn starts when it is theirs). */
+  karaokeOnAir: (videoId: string | null) => void;
   requestsSnapshot: () => Promise<Result<SongRequestsSnapshot>>;
   onRequestsEvent: (cb: (snapshot: SongRequestsSnapshot) => void) => () => void;
   setRequestMode: (mode: SongRequestMode) => Promise<Result<SongRequestsSnapshot>>;
@@ -268,6 +282,15 @@ const api: TubeDeckAPI = {
   browseLocalDir: (dirPath, recursive) =>
     ipcRenderer.invoke(IPC_CHANNELS.LOCAL_BROWSE_DIR, dirPath, recursive === true),
   addLocalFolderPath: (dirPath) => ipcRenderer.invoke(IPC_CHANNELS.LOCAL_ADD_FOLDER_PATH, dirPath),
+  karaokeSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.KARAOKE_SNAPSHOT),
+  onKaraokeEvent: (cb) => subscribeChannel(IPC_CHANNELS.KARAOKE_SNAPSHOT, cb),
+  onKaraokeReaction: (cb) => subscribeChannel(IPC_CHANNELS.KARAOKE_REACTION, cb),
+  setKaraokeFlags: (patch) => ipcRenderer.invoke(IPC_CHANNELS.KARAOKE_SET_FLAGS, patch),
+  karaokeAction: (action) => ipcRenderer.invoke(IPC_CHANNELS.KARAOKE_ACTION, action),
+  setKaraokeMic: (v) => ipcRenderer.invoke(IPC_CHANNELS.KARAOKE_SET_MIC, v),
+  getKaraokeLyrics: (q) => ipcRenderer.invoke(IPC_CHANNELS.KARAOKE_LYRICS, q),
+  setKaraokeLyricsOffset: (videoId, offsetMs) => ipcRenderer.invoke(IPC_CHANNELS.KARAOKE_LYRICS_OFFSET, videoId, offsetMs),
+  karaokeOnAir: (videoId) => ipcRenderer.send(IPC_CHANNELS.KARAOKE_EVENT, videoId),
   requestsSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SNAPSHOT),
   onRequestsEvent: (cb) => subscribeChannel(IPC_CHANNELS.REQUESTS_EVENT, cb),
   setRequestMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_MODE, mode),
