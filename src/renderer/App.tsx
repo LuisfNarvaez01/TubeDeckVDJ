@@ -52,6 +52,8 @@ import { MixerCenter } from './components/MixerCenter';
 import { OverlayControls } from './components/OverlayControls';
 import { QueueTab } from './components/QueueTab';
 import { RequestsTab } from './components/RequestsTab';
+import { PromoDriver } from './video/promoDriver';
+import { usePromoStore } from './store/usePromoStore';
 import { currentCandidate, pickUpNext, SongRequestBridge } from './dj/SongRequestBridge';
 import { activeQr, pendingRequestCount, tableLabel, useSongRequestStore } from './store/useSongRequestStore';
 import { SearchBrowserTab } from './components/SearchBrowserTab';
@@ -404,6 +406,11 @@ export function App(): ReactElement {
   const overlayCompRef = useRef(new OverlayCompositor(1280, 720));
   /** The song after the one on air (phone page "Sigue" and the Screen 2 "A continuación" cue). */
   const upNextSongRef = useRef<UpNextInfo | null>(null);
+  /** Venue promos (flyer or card) shown on Screen 2 every few minutes. */
+  const promoDriverRef = useRef(new PromoDriver());
+  useEffect(() => {
+    void usePromoStore.getState().load();
+  }, []);
   // "Reducir movimiento" in Windows: the Screen 2 cues fade without sliding
   useEffect(() => {
     const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -1277,6 +1284,10 @@ export function App(): ReactElement {
             remainingSec <= UP_NEXT_LEAD_SEC &&
             remainingSec > UP_NEXT_HIDE_SEC;
           overlayCompRef.current.setUpNextCue(showUpNext ? upNext : null, now);
+          promoDriverRef.current.update(overlayCompRef.current, now, usePromoStore.getState().config, {
+            remainingSec: deckState.playing && deckState.durationSec > 0 ? remainingSec : null,
+            transitioning: isTransitioning
+          });
 
           const target = automixTargetRef.current;
           if (target && !isTransitioning) {

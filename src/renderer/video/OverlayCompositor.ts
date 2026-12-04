@@ -1,3 +1,6 @@
+import type { PromoCard } from '../../shared/promo';
+import { drawPromoCard, drawPromoFlyer, promoAlpha } from './promoCard';
+
 export type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 export type VideoFramePreset =
   | 'none'
@@ -171,6 +174,11 @@ export class OverlayCompositor {
   private upNextArtist = '';
   private upNextVisible = false;
   private upNextChangedAtMs = -Infinity;
+  /** Venue promo (flyer or generated card) on the left edge, driven by `PromoRotation`. */
+  private promo: { card: PromoCard } | { flyer: HTMLImageElement } | null = null;
+  private promoKey = '';
+  private promoStartedMs = 0;
+  private promoEndedMs: number | null = null;
   /** "Reducir movimiento" (OS setting): fades only, no slide or moving bars. */
   private reducedMotion = false;
 
@@ -358,6 +366,28 @@ export class OverlayCompositor {
     if (this.config.webcam.enabled) taken.add(this.config.webcam.corner);
     const order: OverlayCorner[] = ['bottom-right', 'top-right', 'top-left'];
     return order.find((c) => !taken.has(c)) ?? 'top-left';
+  }
+
+  /** Shows a promo (null hides it with a fade). A different `key` restarts the fade-in. */
+  setPromoCue(promo: { card: PromoCard } | { flyer: HTMLImageElement } | null, nowMs: number, key = ''): void {
+    if (promo) {
+      if (!this.promo || this.promoEndedMs !== null || key !== this.promoKey) {
+        this.promo = promo;
+        this.promoKey = key;
+        this.promoStartedMs = nowMs;
+        this.promoEndedMs = null;
+      }
+    } else if (this.promo && this.promoEndedMs === null) {
+      this.promoEndedMs = nowMs;
+    }
+  }
+
+  /** Opacity of the promo right now (0 = not drawn). */
+  promoOpacity(nowMs: number): number {
+    if (!this.promo) return 0;
+    const a = promoAlpha(nowMs, this.promoStartedMs, this.promoEndedMs);
+    if (a <= 0 && this.promoEndedMs !== null) this.promo = null;
+    return a;
   }
 
   setReducedMotion(reduce: boolean): void {
@@ -641,6 +671,18 @@ export class OverlayCompositor {
       ctx2d.font = '600 19px Inter, sans-serif';
       ctx2d.fillText(fitted, x + textX, y + 47);
       ctx2d.restore();
+      drewAnything = true;
+    }
+
+    // 4c. Venue promo: left edge, vertically centred (clear of the QR corners, the OSD and the marquee)
+    const promoA = this.promoOpacity(nowMs);
+    if (this.promo && promoA > 0) {
+      const t = Math.max(0, nowMs - this.promoStartedMs);
+      const ease = 1 - Math.pow(1 - Math.min(1, t / 450), 3);
+      const slide = this.reducedMotion ? 0 : (1 - ease) * 36;
+      const cy = this.height / 2;
+      if ('card' in this.promo) drawPromoCard(ctx2d, this.promo.card, 40, cy, promoA, slide);
+      else drawPromoFlyer(ctx2d, this.promo.flyer, 40, cy, this.width * 0.3, this.height * 0.62, promoA, slide);
       drewAnything = true;
     }
 

@@ -184,3 +184,21 @@ describe('upNext (canción que sigue)', () => {
     expect(s.last('info')).toMatchObject({ info: { upNext: null } });
   });
 });
+
+describe('promo in the cloud info', () => {
+  it('sends the generated card and never a flyer image', async () => {
+    const { cloud, connected, settings } = setup();
+    await cloud.register();
+    settings.setSetting('promos', {
+      flyers: [{ id: 'flyer00001', title: 'V', dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', enabled: true, days: [], from: '00:00', to: '00:00' }],
+      card: { enabled: true, type: '2x1', title: '2x1 en cervezas', detail: 'Hoy', code: '', until: '', accent: '#22e1f0' },
+      screenEnabled: true,
+      everyMin: 10
+    });
+    const s = await connected();
+    const frame = s.sent.filter((f) => f.t === 'info').at(-1) as { info: { promo: Record<string, unknown> | null } };
+    expect(frame.info.promo).toMatchObject({ kind: 'card', type: '2x1', title: '2x1 en cervezas' });
+    expect(JSON.stringify(frame)).not.toContain('base64');
+  });
+});
+

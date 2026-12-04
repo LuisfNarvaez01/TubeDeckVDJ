@@ -105,6 +105,20 @@ export const GUEST_HTML = `<!doctype html>
     <button id="sheet-cancel" class="ghost" type="button">Cancelar</button>
   </div>
 </div>
+<div id="promo" class="promo" hidden role="dialog" aria-modal="true" aria-label="Promoción del local">
+  <div class="promo-card">
+    <button id="promo-close" class="promo-close" type="button" aria-label="Cerrar promoción">&times;</button>
+    <img id="promo-img" class="promo-img" alt="" hidden>
+    <div id="promo-body" class="promo-body" hidden>
+      <span id="promo-badge" class="promo-badge"></span>
+      <p id="promo-title" class="promo-title"></p>
+      <p id="promo-detail" class="promo-detail"></p>
+      <p id="promo-code-wrap" class="promo-code-wrap" hidden><span class="promo-code-label">Código</span><span id="promo-code" class="promo-code"></span></p>
+      <p id="promo-until" class="promo-until"></p>
+    </div>
+    <button id="promo-ok" class="ghost promo-ok" type="button">Entendido</button>
+  </div>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>`;
@@ -209,6 +223,28 @@ button:focus-visible,.result:focus-visible{outline:2px solid color-mix(in srgb,v
 .sheet-thumb{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:var(--raised);margin-bottom:6px}
 .sheet-thumb img{width:100%;height:100%;object-fit:cover}
 .sheet-title{font-size:17px;font-weight:700;line-height:1.3}
+.promo{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));background:rgba(3,3,6,.76);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.promo-card{--promo-accent:var(--accent);position:relative;width:100%;max-width:400px;max-height:100%;overflow:auto;display:flex;flex-direction:column;border-radius:22px;background:var(--surface);border:1px solid var(--line);box-shadow:0 30px 80px -20px rgba(0,0,0,.85)}
+.promo-card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:linear-gradient(90deg,var(--promo-accent),var(--accent-2));z-index:1}
+.promo-close{position:absolute;top:10px;right:10px;z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:rgba(5,5,7,.72);color:var(--ink);font-size:26px;line-height:1;display:flex;align-items:center;justify-content:center}
+.promo-img{display:block;width:100%;max-height:68vh;object-fit:contain;background:var(--raised)}
+.promo-body{padding:34px 22px 8px}
+.promo-badge{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--on-accent);background:var(--promo-accent);border-radius:999px;padding:5px 12px}
+.promo-title{margin-top:14px;font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-.02em;overflow-wrap:anywhere}
+.promo-detail{margin-top:10px;font-size:16px;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere}
+.promo-code-wrap{margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:14px;border:1.5px dashed color-mix(in srgb,var(--promo-accent) 70%,transparent);background:color-mix(in srgb,var(--promo-accent) 8%,transparent)}
+.promo-code-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.promo-code{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:.08em;user-select:all;overflow-wrap:anywhere;text-align:right}
+.promo-until{margin-top:12px;font-size:13px;color:var(--muted)}
+.promo-until:empty{display:none}
+.promo-ok{margin:16px 22px 22px}
+.promo-img:not([hidden])~.promo-ok{margin-top:14px}
+@media (prefers-reduced-motion:no-preference){
+  .promo:not([hidden]){animation:promo-fade .2s ease-out}
+  .promo:not([hidden]) .promo-card{animation:promo-pop .32s cubic-bezier(.16,1,.3,1)}
+  @keyframes promo-fade{from{opacity:0}to{opacity:1}}
+  @keyframes promo-pop{from{transform:translateY(18px) scale(.96);opacity:0}to{transform:none;opacity:1}}
+}
 `;
 
 export const GUEST_JS = `(function () {
@@ -311,6 +347,7 @@ export const GUEST_JS = `(function () {
       if (nx && nx.title) $('next-text').textContent = nx.title + (nx.artist ? ' · ' + nx.artist : '');
       if (info.theme) applyTheme(info.theme);
       show($('closed'), false);
+      setTimeout(function () { maybePromo(info.promo); }, 700);
     }).catch(function (err) {
       if (err.status === 403 || err.status === 404) {
         closedMsg = err.message; $('closed').textContent = err.message;
@@ -435,6 +472,72 @@ export const GUEST_JS = `(function () {
       });
     });
   }
+
+  // ---- promo popup: the venue's flyer or promo card, once per browser session
+  var promoEl = $('promo'), promoFrom = null;
+  var PROMO_BADGE = { '2x1': '2x1', percent: 'Descuento', coupon: 'Cupón', happyhour: 'Happy hour', text: 'Promo' };
+  function sessionGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function sessionSet(k) { try { sessionStorage.setItem(k, '1'); } catch (e) {} }
+  function openPromo(seenKey, label) {
+    sessionSet(seenKey);
+    promoFrom = document.activeElement;
+    promoEl.setAttribute('aria-label', label || 'Promoción del local');
+    show(promoEl, true);
+    $('promo-close').focus();
+  }
+  function closePromo() {
+    if (promoEl.hidden) return;
+    show(promoEl, false);
+    if (promoFrom && promoFrom.focus) { try { promoFrom.focus(); } catch (e) {} }
+    promoFrom = null;
+  }
+  function maybePromo(p) {
+    if (!p || typeof p !== 'object' || !promoEl.hidden) return;
+    if (p.kind === 'flyer') {
+      if (typeof p.id !== 'string' || !/^[a-z0-9]{6,24}$/.test(p.id)) return;
+      var fk = 'proyecta.promo.' + p.id;
+      if (sessionGet(fk)) return;
+      var img = $('promo-img');
+      img.onload = function () {
+        img.onload = null; show($('promo-body'), false); show(img, true);
+        openPromo(fk, typeof p.title === 'string' && p.title ? p.title : 'Promoción del local');
+      };
+      img.onerror = function () { img.onerror = null; };
+      img.alt = typeof p.title === 'string' ? p.title.slice(0, 60) : 'Promoción del local';
+      img.src = API + 'promo/' + p.id + '.jpg' + (key ? '?k=' + encodeURIComponent(key) : '');
+    } else if (p.kind === 'card' && typeof p.title === 'string' && p.title) {
+      var ck = 'proyecta.promo.' + p.title + '|' + (p.detail || '');
+      if (sessionGet(ck)) return;
+      var card = promoEl.querySelector('.promo-card');
+      if (validColor(p.accent)) card.style.setProperty('--promo-accent', p.accent); else card.style.removeProperty('--promo-accent');
+      $('promo-badge').textContent = PROMO_BADGE[p.type] || 'Promo';
+      $('promo-title').textContent = p.title;
+      $('promo-detail').textContent = typeof p.detail === 'string' ? p.detail : '';
+      show($('promo-detail'), Boolean(p.detail));
+      $('promo-code').textContent = typeof p.code === 'string' ? p.code : '';
+      show($('promo-code-wrap'), Boolean(p.code));
+      var until = '';
+      if (typeof p.until === 'string' && !isNaN(Date.parse(p.until))) {
+        until = 'Válida hasta el ' + new Date(p.until).toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });
+      }
+      $('promo-until').textContent = until;
+      show($('promo-img'), false); show($('promo-body'), true);
+      openPromo(ck, p.title);
+    }
+  }
+  $('promo-close').addEventListener('click', closePromo);
+  $('promo-ok').addEventListener('click', closePromo);
+  promoEl.addEventListener('click', function (e) { if (e.target === promoEl) closePromo(); });
+  document.addEventListener('keydown', function (e) {
+    if (promoEl.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); closePromo(); return; }
+    if (e.key === 'Tab') {
+      var items = [$('promo-close'), $('promo-ok')];
+      var i = items.indexOf(document.activeElement);
+      e.preventDefault();
+      items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
+    }
+  });
 
   renderSeat();
   renderMine();

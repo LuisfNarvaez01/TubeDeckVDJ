@@ -1,6 +1,7 @@
 /** Shared fakes for the song-request tests (no Electron, no network). */
 import type { YouTubeTrack } from '../../../src/shared/types';
 import { SongRequestsService } from '../../../src/main/services/SongRequestsService';
+import { PromoService } from '../../../src/main/services/PromoService';
 import { GuestGateway } from '../../../src/main/services/GuestGateway';
 import type { HostSocket, MusicHttp } from '../../../src/main/services/CloudMusicConnector';
 
@@ -107,7 +108,13 @@ export function makeHub(
     setTimer: () => 0,
     clearTimer: () => undefined
   });
-  const gateway = new GuestGateway({ hub, search, getTasteSnapshot: () => opts.taste ?? emptyTaste, now: opts.now });
+  const gateway = new GuestGateway({
+    hub,
+    search,
+    getTasteSnapshot: () => opts.taste ?? emptyTaste,
+    promos: new PromoService(settings),
+    now: opts.now
+  });
   return { hub, gateway, settings };
 }
 

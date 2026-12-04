@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { listLanAddresses, LocalRequestServer } from '../../../src/main/services/LocalRequestServer';
-import { GUEST_HTML, GUEST_JS } from '../../../src/main/services/localRequestPage';
+import { GUEST_CSS, GUEST_HTML, GUEST_JS } from '../../../src/main/services/localRequestPage';
 import { flush, makeHub, track } from './songRequestsTestKit';
 
 const servers: LocalRequestServer[] = [];
@@ -32,7 +32,7 @@ async function setup(opts: { now?: () => number } = {}) {
   const api = (path: string, init: RequestInit & { key?: string } = {}) =>
     fetch(base + path, { ...init, headers: { 'Content-Type': 'application/json', 'X-Proyecta-Key': init.key ?? key } });
   const post = (body: unknown) => api('/api/requests', { method: 'POST', body: JSON.stringify(body) });
-  return { hub, server, status, base, key, api, post };
+  return { hub, settings, server, status, base, key, api, post };
 }
 
 const CLIENT = 'phone-aaaaaaaaaaaa';
@@ -171,5 +171,48 @@ describe('upNext on the venue WiFi', () => {
     expect(GUEST_HTML.indexOf('id="next"')).toBeGreaterThan(GUEST_HTML.indexOf('Suena ahora'));
     expect(GUEST_HTML).toContain('Sigue:');
     expect(GUEST_JS).toContain('info.upNext');
+  });
+});
+
+describe('promos on the venue WiFi', () => {
+  const flyerCfg = {
+    flyers: [{ id: 'flyer00001', title: 'Viernes', dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', enabled: true, days: [], from: '00:00', to: '00:00' }],
+    card: { enabled: true, type: 'coupon', title: 'Cupón', detail: 'x', code: 'ABC', until: '', accent: '#22e1f0' },
+    screenEnabled: true,
+    everyMin: 10
+  };
+
+  it('/api/info has promo null when nothing is configured', async () => {
+    const { api } = await setup();
+    const info = (await (await api('/api/info')).json()) as { promo: unknown };
+    expect(info.promo).toBeNull();
+  });
+
+  it('/api/info carries the flyer and /api/promo/:id.jpg serves it (key in header or query)', async () => {
+    const { settings, api, base, key } = await setup();
+    settings.setSetting('promos', flyerCfg);
+    const info = (await (await api('/api/info')).json()) as { promo: unknown };
+    expect(info.promo).toEqual({ kind: 'flyer', id: 'flyer00001', title: 'Viernes' });
+    const byHeader = await api('/api/promo/flyer00001.jpg');
+    expect(byHeader.status).toBe(200);
+    expect(byHeader.headers.get('content-type')).toBe('image/jpeg');
+    const byQuery = await fetch(`${base}/api/promo/flyer00001.jpg?k=${key}`);
+    expect(byQuery.status).toBe(200);
+    expect((await byQuery.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    expect((await fetch(`${base}/api/promo/flyer00001.jpg?k=wrong`)).status).toBe(403);
+    expect((await api('/api/promo/otro000001.jpg')).status).toBe(404);
+  });
+});
+
+describe('guest page promo popup', () => {
+  it('keeps the protected markers and is accessible', () => {
+    expect(GUEST_HTML).toContain('<span class="pnav-by">by Lantify</span>');
+    expect(GUEST_HTML).toContain('<!--nav-extra-->');
+    expect(GUEST_HTML).toContain('<script src="/app.js"></script>');
+    expect(GUEST_HTML).toMatch(/id="promo"[^>]*role="dialog"[^>]*aria-modal="true"/);
+    expect(GUEST_HTML).toContain('aria-label="Cerrar promoción"');
+    expect(GUEST_JS).toContain("sessionStorage");
+    expect(GUEST_JS).toContain("'Escape'");
+    expect(GUEST_CSS).toContain('prefers-reduced-motion:no-preference');
   });
 });

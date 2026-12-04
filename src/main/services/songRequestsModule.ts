@@ -7,6 +7,7 @@
 import type { SongRequestMode, SongRequestsSnapshot, YouTubeTrack } from '../../shared/types';
 import { CloudMusicConnector, type HostSocket, type MusicHttp } from './CloudMusicConnector';
 import { GuestGateway } from './GuestGateway';
+import { PromoService } from './PromoService';
 import { LocalRequestServer } from './LocalRequestServer';
 import { SongRequestsService, type SettingsStore } from './SongRequestsService';
 import type { TasteSnapshot } from './TasteFeedbackService';
@@ -50,7 +51,12 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     getTasteSnapshot: deps.getTasteSnapshot,
     onChange: emit
   });
-  const gateway = new GuestGateway({ hub, search: deps.search, getTasteSnapshot: deps.getTasteSnapshot });
+  const gateway = new GuestGateway({
+    hub,
+    search: deps.search,
+    getTasteSnapshot: deps.getTasteSnapshot,
+    promos: new PromoService(deps.settings)
+  });
   const cloud = new CloudMusicConnector({
     hub,
     gateway,
