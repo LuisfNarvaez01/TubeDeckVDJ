@@ -2,7 +2,7 @@
 
 - **Fecha:** 7 dic 2026
 - **Base:** `main` (`132343a`, `src/renderer/styles/index.css` restaurado a `3.8.0`)
-- **Estado:** APROBADO para ejecución `3.9.0` (incorpora los 6 ajustes del review + las 6 mejoras de Pulso).
+- **Estado:** APROBADO para ejecución `3.9.0` (incorpora los 6 ajustes del review + las 6 mejoras de Pulso). Luis autorizó a Codex a retomar, evaluar y terminar el trabajo sin Claude Code al agotarse la cuota de Antigravity. La integración se verifica en `main` antes de publicar.
 
 ---
 
@@ -18,7 +18,9 @@
 
 ---
 
-## 2. Propiedad exclusiva de archivos por bloque (cero colisión)
+## 2. Propiedad por bloque e integración de archivos compartidos
+
+P2 y P3 comparten `preload/index.ts` y `shared/types.ts` en worktrees separados, por secciones de Mensajes y Karaoke. Codex integra ambos cambios conservando las firmas de los dos bloques; P1 y P4 modifican zonas diferentes de `App.tsx`. Los archivos compartidos se validan de nuevo después de cada merge. Los briefs están en `.superpowers/sdd/proyecta-3-9-polish/` y los hallazgos finales en su `review-findings.md`.
 
 ### Bloque P1 (`feat/p39-p1-design`) · Diseño 3.8, Ícono, Drawers y Pantalla 2 sobria
 - `src/main/index.ts`: helper `resolveAppIcon()` (`build/icon.ico` en Windows / `build/icon.png` fallback con `fs.existsSync`), pasarlo a `new BrowserWindow({ icon })` y `backgroundColor: '#000000'`.
@@ -71,4 +73,4 @@
 
 - **Orden:** `P1` → `P2` → `P4` → `P3` (con `typecheck` y `vitest` tras cada merge).
 - **Integración mínima en `main`:** conectar `startup`/`before-quit` de `ChatHistoryService` en `src/main/index.ts` y toggle `bassGlowEnabled` en `SettingsTab.tsx` (`Video y pantallas`).
-- **QA y publicación:** limpiar worktrees (`cmd /c rmdir` en `node_modules` primero), verificar capturas en `1366×768`, subir versión a `3.9.0` en `package.json` y `AI_CONTEXT.md`, anotar en **Bitácora de `AGENTS.md`** (**Pendiente para Lantify** + **Probar en la cabina**), correr `typecheck` + `test` + `build`, push y tag `v3.9.0`.
+- **QA y publicación:** conservar los worktrees de recuperación, verificar capturas en `1366×768` y Pantalla 2 en `1920×1080`, subir versión a `3.9.0` en `package.json`/lockfile y `AI_CONTEXT.md`, anotar en **Bitácora de `AGENTS.md`** (**Pendiente para Lantify** + **Probar en la cabina**), correr `typecheck` + `test` + `build`, push y tag `v3.9.0` (publicación autorizada por Luis).
