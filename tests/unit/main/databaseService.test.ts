@@ -92,6 +92,10 @@ describe('DatabaseService (sql.js WASM)', () => {
     expect(loaded?.loop).toEqual({ active: true, inSec: 32, outSec: 40, beats: 4 });
     expect(loaded?.waveformPeaks).toEqual([0.1, 0.8, 0.4]);
 
+    const withCueIn = db2.upsertTrackMetadata({ videoId: 'abc12345678', cueInSec: 7.25 });
+    expect(withCueIn.cueInSec).toBe(7.25);
+    expect(db2.getTrackMetadata('abc12345678')?.cueInSec).toBe(7.25);
+
     db2.close();
   });
 });

@@ -34,6 +34,16 @@ export interface AutomixInsights {
   knownVideoIds: string[];
   /** Artist key to affinity from likes, skips and completions. */
   affinity: Record<string, number>;
+  /** Learned A -> B transitions (songKey/videoId -> next songKeys/videoIds within <= 12 min). */
+  transitions?: Record<string, string[]>;
+  /** Song keys played in the last 2 hours (local + external history). */
+  recentSongKeys?: string[];
+  /** Top song keys for this weekday/hour slot from external history. */
+  slotTopKeys?: string[];
+  /** Top artists from external history. */
+  topArtists?: Array<{ artist: string; count: number }>;
+  /** External A -> B next-track map. */
+  nextTrackMap?: Record<string, string[]>;
 }
 
 /** Explicit and implicit feedback signals that feed the local taste model. */
@@ -188,6 +198,8 @@ export interface TrackMetadataRecord {
   playCount: number;
   /** Camelot code detected for the track, e.g. "8A". */
   musicalKey?: string | null;
+  /** Learned intro silence skip offset in seconds (Pulso Smart Cue In, 0..18 s). */
+  cueInSec?: number | null;
 }
 
 export interface UpdateStatus {
