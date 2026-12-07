@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import { googleReviewSchema, parseGoogleReviewUrl, type GoogleReviewConfig } from '../../shared/googleReview';
 import type { ChatMessage, CloudConnection, CloudRequestStatus, NowPlayingInfo, UpNextInfo } from '../../shared/types';
+import type { ChatClearReason, ChatHistoryService } from './ChatHistoryService';
 import type { GuestGateway } from './GuestGateway';
 import type { KaraokeService } from './karaoke/KaraokeService';
 import { buildQrSheet, qrImages } from './requestQr';
@@ -63,6 +64,7 @@ export interface CloudMusicDeps {
   hub: SongRequestsService;
   gateway: GuestGateway;
   karaoke?: KaraokeService;
+  chatHistory?: ChatHistoryService;
   settings: SettingsStore;
   http: MusicHttp;
   openSocket: (url: string) => HostSocket;
@@ -82,7 +84,7 @@ const VenueSchema = z.object({
 });
 
 const ChatSchema = z.object({
-  id: z.string().max(80),
+  id: z.string().min(1).max(80),
   from: z.enum(['dj', 'pos']),
   author: z.string().max(80),
   text: z.string().max(1000),
@@ -419,11 +421,12 @@ export class CloudMusicConnector implements RequestConnector {
         this.failures = 0;
         this.connection = 'online';
         this.error = null;
-        const list = Array.isArray(frame.chat) ? frame.chat : [];
-        this.chat = list.flatMap((m) => {
+        const list = Array.isArray(frame.chat) ? frame.chat.slice(-MAX_CHAT) : [];
+        const parsed = list.flatMap((m) => {
           const p = ChatSchema.safeParse(m);
           return p.success ? [p.data] : [];
         });
+        this.applyChat([...this.chat, ...parsed]);
         if (this.stored && 'googleReview' in frame) {
           if (frame.googleReview === null) {
             this.stored = { ...this.stored, googleReview: null };
@@ -473,7 +476,7 @@ export class CloudMusicConnector implements RequestConnector {
       case 'chat': {
         const p = ChatSchema.safeParse(frame.msg);
         if (!p.success || this.chat.some((m) => m.id === p.data.id)) return;
-        this.chat = [...this.chat, p.data].slice(-MAX_CHAT);
+        this.applyChat([...this.chat, p.data]);
         this.emit();
         return;
       }
@@ -549,6 +552,11 @@ export class CloudMusicConnector implements RequestConnector {
 
   // ---------------------------------------------------------------- chat
 
+  private applyChat(messages: ChatMessage[]): void {
+    const filtered = this.deps.chatHistory ? this.deps.chatHistory.archiveAndFilter(messages) : messages;
+    this.chat = filtered.slice(-MAX_CHAT);
+  }
+
   sendChat(rawText: string): ChatMessage[] {
     const text = rawText.replace(/\s+/g, ' ').trim().slice(0, MAX_CHAT_TEXT);
     if (!text) throw new Error('Escribe un mensaje');
@@ -557,12 +565,38 @@ export class CloudMusicConnector implements RequestConnector {
     this.sendRaw({ t: 'chat', text });
     // The relay does not echo the DJ's own messages; the next "ready" brings the stored copy.
     const venueName = this.deps.hub.getPageSettings().venueName;
-    this.chat = [
-      ...this.chat,
-      { id: `dj-${Date.now()}-${this.chat.length}`, from: 'dj' as const, author: venueName || 'DJ', text, at: new Date().toISOString() }
-    ].slice(-MAX_CHAT);
+    const msg: ChatMessage = {
+      id: `dj-${Date.now()}-${this.chat.length}`,
+      from: 'dj' as const,
+      author: venueName || 'DJ',
+      text,
+      at: new Date().toISOString()
+    };
+    this.applyChat([...this.chat, msg]);
     this.emit();
     return this.getChat();
+  }
+
+  clearChat(reason: ChatClearReason = 'manual', nowMs?: number): ChatMessage[] {
+    this.deps.chatHistory?.clearActiveSession(reason, nowMs);
+    this.chat = [];
+    this.emit();
+    return this.getChat();
+  }
+
+  checkDayRollover(nowMs?: number): boolean {
+    if (!this.deps.chatHistory) return false;
+    if (this.chat.length === 0) {
+      this.deps.chatHistory.getCutoffMs(nowMs);
+      return false;
+    }
+    const prevIds = this.chat.map((m) => m.id).join('\0');
+    const filtered = this.deps.chatHistory.filterActive(this.chat, nowMs).slice(-MAX_CHAT);
+    const nextIds = filtered.map((m) => m.id).join('\0');
+    if (prevIds === nextIds) return false;
+    this.chat = filtered;
+    this.emit();
+    return true;
   }
 
   // ---------------------------------------------------------------- RequestConnector

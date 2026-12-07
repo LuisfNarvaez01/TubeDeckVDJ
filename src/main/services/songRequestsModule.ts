@@ -5,6 +5,7 @@
  * renderer are coalesced so a burst of changes sends one IPC message.
  */
 import type { SongRequestMode, SongRequestsSnapshot, YouTubeTrack } from '../../shared/types';
+import { ChatHistoryService, type ChatHistoryDb } from './ChatHistoryService';
 import { CloudMusicConnector, type HostSocket, type MusicHttp } from './CloudMusicConnector';
 import { GuestGateway } from './GuestGateway';
 import { PromoService } from './PromoService';
@@ -15,6 +16,8 @@ import type { TasteSnapshot } from './TasteFeedbackService';
 
 export interface SongRequestsModuleDeps {
   settings: SettingsStore;
+  db?: ChatHistoryDb;
+  chatHistory?: ChatHistoryService;
   http: MusicHttp;
   openSocket: (url: string) => HostSocket;
   appVersion?: string;
@@ -28,16 +31,32 @@ export interface SongRequestsModule {
   hub: SongRequestsService;
   cloud: CloudMusicConnector;
   local: LocalRequestServer;
+  chatHistory: ChatHistoryService | null;
   snapshot: () => SongRequestsSnapshot;
   setMode: (mode: SongRequestMode) => Promise<SongRequestsSnapshot>;
   /** Printable QR sheet for the active mode. */
   buildTableSheet: (tables: number) => Promise<string>;
+  clearChat: () => SongRequestsSnapshot;
+  checkDayRollover: (nowMs?: number) => boolean;
   start: () => void;
   stop: () => Promise<void>;
 }
 
+function isChatHistoryDb(value: unknown): value is ChatHistoryDb {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.queryAll === 'function' &&
+    typeof candidate.queryOne === 'function' &&
+    typeof candidate.run === 'function' &&
+    typeof candidate.getSetting === 'function' &&
+    typeof candidate.setSetting === 'function'
+  );
+}
+
 export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequestsModule {
   let scheduled = false;
+  let rolloverTimer: ReturnType<typeof setTimeout> | null = null;
   const emit = (): void => {
     if (scheduled) return;
     scheduled = true;
@@ -46,6 +65,9 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
       deps.onSnapshot(snapshot());
     }, 0);
   };
+
+  const resolvedDb = deps.db ?? (isChatHistoryDb(deps.settings) ? deps.settings : null);
+  const chatHistory = deps.chatHistory ?? (resolvedDb ? new ChatHistoryService(resolvedDb) : null);
 
   const hub = new SongRequestsService({
     settings: deps.settings,
@@ -66,6 +88,7 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     hub,
     gateway,
     karaoke: deps.karaoke,
+    chatHistory: chatHistory ?? undefined,
     settings: deps.settings,
     http: deps.http,
     openSocket: deps.openSocket,
@@ -97,10 +120,21 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
   };
   hub.onModeChange((mode) => void applyMode(mode));
 
+  const scheduleRollover = (): void => {
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+    rolloverTimer = setTimeout(() => {
+      cloud.checkDayRollover();
+      scheduleRollover();
+    }, Math.max(1, next - now.getTime()));
+    rolloverTimer.unref?.();
+  };
+
   return {
     hub,
     cloud,
     local,
+    chatHistory,
     snapshot,
     setMode: async (mode) => {
       hub.setMode(mode);
@@ -109,10 +143,23 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     },
     buildTableSheet: (tables) =>
       hub.getMode() === 'local' ? local.buildTableSheet(tables) : cloud.buildTableSheet(tables),
+    clearChat: () => {
+      cloud.clearChat('manual');
+      return snapshot();
+    },
+    checkDayRollover: (nowMs?: number) => cloud.checkDayRollover(nowMs),
     start: () => {
+      if (rolloverTimer) return;
+      cloud.clearChat('startup');
+      scheduleRollover();
       void applyMode(hub.getMode());
     },
     stop: async () => {
+      if (rolloverTimer) {
+        clearTimeout(rolloverTimer);
+        rolloverTimer = null;
+      }
+      cloud.clearChat('shutdown');
       cloud.dispose();
       hub.dispose();
       await local.stop();

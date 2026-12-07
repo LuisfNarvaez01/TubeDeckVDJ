@@ -466,6 +466,11 @@ export interface ChatMessage {
   at: string;
 }
 
+export interface ChatHistoryDaySummary {
+  day: string;
+  count: number;
+}
+
 export interface LocalRequestSettings {
   /** LAN address chosen by the DJ; empty = automatic. */
   address: string;
