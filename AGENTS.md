@@ -3,6 +3,7 @@
 > **Archivo maestro.** Lo leen **Antigravity (Gemini)**, **Claude Code** y **Codex** antes de tocar este repo.
 > `GEMINI.md`, `CLAUDE.md` y `.agent/rules/proyecta.md` solo apuntan aquí.
 > Al terminar cada trabajo, **agrega una entrada en la Bitácora** (al final). Así todos comparten el mismo contexto.
+> **Cómo trabajar con el orquestador y subagentes (y ahorrar tokens):** `docs/agentes/metodo-de-trabajo.md`.
 
 ## 1. Quién trabaja qué
 
