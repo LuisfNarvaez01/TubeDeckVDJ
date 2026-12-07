@@ -421,6 +421,31 @@ export class QueueAndAutomixEngine {
     return this.preloadedForDeck[deck] === MANUAL_DECK_CLAIM;
   }
 
+  /**
+   * True when `deck` holds a fresh track ready to play next (either manually loaded
+   * by the DJ or preloaded from the queue), as opposed to an already-played outgoing track.
+   */
+  hasReadyNextTrack(deck: DeckId): boolean {
+    const claim = this.preloadedForDeck[deck];
+    if (!claim) return false;
+    if (claim === MANUAL_DECK_CLAIM) return true;
+    const item = this.queue.find((q) => q.queueId === claim);
+    return Boolean(item && item.status === 'loaded');
+  }
+
+  /** Clears a deck's claim without modifying `transitionedForDeck`. */
+  clearDeckClaim(deck: DeckId): void {
+    delete this.preloadedForDeck[deck];
+  }
+
+  /** Consumes a deck's ready-next claim (and removes a preloaded queue item if present). */
+  consumeDeckClaim(deck: DeckId): QueueItem | null {
+    const claim = this.preloadedForDeck[deck];
+    delete this.preloadedForDeck[deck];
+    if (!claim || claim === MANUAL_DECK_CLAIM) return null;
+    return this.dequeueById(claim);
+  }
+
   /** True when this song (any upload of it) already played this session. */
   wasSongPlayed(track: YouTubeTrack): boolean {
     if (this.playedVideoIds.has(track.videoId)) return true;

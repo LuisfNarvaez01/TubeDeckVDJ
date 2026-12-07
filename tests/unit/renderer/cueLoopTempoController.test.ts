@@ -178,11 +178,22 @@ describe('CueLoopTempoController', () => {
     expect(landed).toBe(42.1);
     expect(mediaMock.seek).toHaveBeenLastCalledWith(42.1);
 
-    // Hot Cue in Slip Mode starts ghost clock on jump and returns on endSlip
-    await ctrl.triggerHotCue(1, 60.0, 120, 200, 20_000, 1.0);
+    // Hot Cue in Slip Mode starts ghost clock only with slipTrigger while playing
+    await ctrl.triggerHotCue(1, 60.0, 120, 200, 20_000, 1.0, { slipTrigger: true, isPaused: false });
     expect(mediaMock.seek).toHaveBeenLastCalledWith(15.0);
+    expect(ctrl.getSlipPosition(21_000)).toBe(61.0);
     await ctrl.endSlip(21_500, 200);
     expect(mediaMock.seek).toHaveBeenLastCalledWith(61.5);
+
+    // Hot Cue without slipTrigger (e.g. keyboard hotkey or click) does not stick slipGhostActive
+    vi.mocked(mediaMock.seek).mockClear();
+    await ctrl.triggerHotCue(1, 70.0, 120, 200, 30_000, 1.0);
+    expect(ctrl.getSlipPosition(31_000)).toBeNull();
+    expect(await ctrl.endSlip(31_000, 200)).toBeNull();
+
+    // Hot Cue with slipTrigger while paused does not start slip ghost clock
+    await ctrl.triggerHotCue(1, 75.0, 120, 200, 40_000, 1.0, { slipTrigger: true, isPaused: true });
+    expect(ctrl.getSlipPosition(41_000)).toBeNull();
   });
 });
 

@@ -52,7 +52,9 @@ html[data-motion="completo"] .px-press button:not(:disabled):active {
 html[data-motion="apagado"] .px-disc,
 html[data-motion="apagado"] .px-shimmer::before,
 html[data-motion="apagado"] .px-queue-item,
-html[data-motion="apagado"] .px-resolving::after {
+html[data-motion="apagado"] .px-resolving::after,
+html[data-motion="apagado"] .animate-spin,
+html[data-motion="apagado"] .animate-pulse {
   animation: none !important;
 }
 

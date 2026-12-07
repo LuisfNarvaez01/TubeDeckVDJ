@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactElement } from 'react';
+import { useRef, type KeyboardEvent, type ReactElement } from 'react';
 import { Activity } from 'lucide-react';
 import type { Genre } from '../dj/automix/genreOf';
 import { ENERGY_PROFILE_LABEL, type EnergyProfile } from '../dj/pulso/energyCurve';
@@ -35,15 +35,20 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
   const lastTransitionLabel = usePulsoStore((s) => s.lastTransitionLabel);
   const setEnabled = usePulsoStore((s) => s.setEnabled);
   const setEnergyProfile = usePulsoStore((s) => s.setEnergyProfile);
+  const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const handleProfileKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const idx = PROFILES.indexOf(energyProfile);
+    let nextIdx: number | null = null;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      setEnergyProfile(PROFILES[(idx + 1) % PROFILES.length]);
+      nextIdx = (idx + 1) % PROFILES.length;
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + PROFILES.length) % PROFILES.length;
+    }
+    if (nextIdx !== null) {
       e.preventDefault();
-      setEnergyProfile(PROFILES[(idx - 1 + PROFILES.length) % PROFILES.length]);
+      setEnergyProfile(PROFILES[nextIdx]);
+      radioRefs.current[nextIdx]?.focus();
     }
   };
 
@@ -64,7 +69,7 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
           onClick={() => setEnabled(!enabled)}
           className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
             enabled
-              ? 'border-deck-a/50 bg-deck-a/15 text-deck-a'
+              ? 'border-live/50 bg-live/15 text-live'
               : 'border-white/[0.06] bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
           }`}
         >
@@ -73,7 +78,7 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
           <span
             aria-hidden="true"
             className={`ml-0.5 inline-block h-1.5 w-1.5 rounded-full ${
-              enabled ? 'bg-deck-a' : 'bg-muted/50'
+              enabled ? 'bg-live' : 'bg-muted/50'
             }`}
           />
         </button>
@@ -84,11 +89,14 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
           onKeyDown={handleProfileKeyDown}
           className="flex items-center rounded-md border border-white/[0.06] bg-ground p-0.5 text-[10px]"
         >
-          {PROFILES.map((profile) => {
+          {PROFILES.map((profile, idx) => {
             const active = energyProfile === profile;
             return (
               <button
                 key={profile}
+                ref={(el) => {
+                  radioRefs.current[idx] = el;
+                }}
                 type="button"
                 role="radio"
                 aria-checked={active}
@@ -118,7 +126,7 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
               <>
                 {' · Tanda '}
                 <span className="text-ink font-medium">{genreLabel}</span>{' '}
-                <span className="font-mono-tabular text-deck-a">
+                <span className="font-mono-tabular text-live">
                   ({tandaStatus.playedInTanda}/{tandaStatus.targetInTanda})
                 </span>
               </>

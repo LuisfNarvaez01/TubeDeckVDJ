@@ -24,8 +24,14 @@ describe('PulsoControl', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true');
 
     const group = screen.getByRole('radiogroup', { name: 'Perfil de energía de Pulso' });
+    const autoRadio = screen.getByRole('radio', { name: 'Auto' });
+    autoRadio.focus();
     fireEvent.keyDown(group, { key: 'ArrowRight' });
-    expect(screen.getByRole('radio', { name: 'Suave' }).getAttribute('aria-checked')).toBe('true');
+    const suaveRadio = screen.getByRole('radio', { name: 'Suave' });
+    expect(suaveRadio.getAttribute('aria-checked')).toBe('true');
+    expect(suaveRadio.getAttribute('tabindex')).toBe('0');
+    expect(autoRadio.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(suaveRadio);
 
     fireEvent.click(screen.getByRole('radio', { name: 'Fiesta' }));
     expect(usePulsoStore.getState().energyProfile).toBe('peak');

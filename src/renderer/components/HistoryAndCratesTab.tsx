@@ -17,7 +17,7 @@ import { VdjHistoryPanel } from './VdjHistoryPanel';
 
 const SMART_CRATES: { kind: SmartCrateKind; label: string; hint: string }[] = [
   { kind: 'match', label: 'Combina con lo que suena', hint: 'Tono Camelot compatible y BPM a ±6 % del deck al aire' },
-  { kind: 'liked', label: 'Me gusta', hint: 'Canciones que marcaste con 👍' },
+  { kind: 'liked', label: 'Me gusta', hint: 'Canciones que marcaste con Me gusta' },
   { kind: 'most-played', label: 'Más tocadas', hint: 'Lo que más has puesto en tus sesiones' },
   { kind: 'recent', label: 'Recientes', hint: 'Lo último que sonó en el master' },
   { kind: 'forgotten', label: 'Olvidadas', hint: 'Éxitos tuyos que no suenan hace más de 30 días' }
@@ -160,8 +160,8 @@ export function HistoryAndCratesTab({
     <div className="grid h-full grid-cols-2 gap-3 text-xs">
       {/* Left: Mix History + Learned Taste + Batch Offline Download */}
       <div className="flex min-h-0 flex-col gap-2 rounded-lg border border-white/[0.06] bg-ground p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="inline-flex items-center gap-1.5 font-semibold text-ink">
               <History className="h-4 w-4 text-muted" />
               Historial
@@ -189,7 +189,7 @@ export function HistoryAndCratesTab({
                 onClick={() => setHistorySource('vdj')}
                 className={`rounded px-2 py-0.5 font-medium cursor-pointer ${
                   historySource === 'vdj'
-                    ? 'bg-raised-2 text-deck-a'
+                    ? 'bg-raised-2 text-live'
                     : 'text-muted hover:text-ink'
                 }`}
               >
@@ -198,7 +198,7 @@ export function HistoryAndCratesTab({
             </div>
           </div>
           {historySource === 'proyecta' ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void onNewSession()}

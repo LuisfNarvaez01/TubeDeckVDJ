@@ -61,7 +61,7 @@ interface DeckPanelProps {
   onPitchChange: (deck: DeckId, pitchPercent: number, keyLock: boolean) => void;
   onKeyShiftChange?: (deck: DeckId, semitones: number) => void;
   onCustomOsdTitleChange?: (deck: DeckId, customTitle: string | null) => void;
-  onHotCueTrigger: (deck: DeckId, slot: number) => void;
+  onHotCueTrigger: (deck: DeckId, slot: number, slipTrigger?: boolean) => void;
   onHotCueRelease?: (deck: DeckId, slot: number) => void;
   onHotCueClear: (deck: DeckId, slot: number) => void;
   onHotCueRename?: (deck: DeckId, slot: number, label: string) => void;
@@ -131,7 +131,7 @@ export function DeckPanel({
   onSeek,
   onToggleCueMonitor,
   onPitchChange,
-  onKeyShiftChange = () => {},
+  onKeyShiftChange,
   onCustomOsdTitleChange = () => {},
   onHotCueTrigger,
   onHotCueRelease,
@@ -445,6 +445,7 @@ export function DeckPanel({
             </button>
             <button
               type="button"
+              aria-pressed={deck.synced}
               onClick={() => onSync(deckId)}
               className={`relative rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
                 deck.synced
@@ -604,6 +605,7 @@ export function DeckPanel({
 
               <button
                 type="button"
+                aria-pressed={deck.cueEnabled}
                 onClick={() => onToggleCueMonitor(deckId)}
                 className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold cursor-pointer ${
                   deck.cueEnabled
@@ -687,6 +689,7 @@ export function DeckPanel({
               </button>
               <button
                 type="button"
+                aria-pressed={Boolean(deck.loop?.active)}
                 onClick={() => onToggleLoopExit(deckId)}
                 className={`rounded border px-2 py-0.5 font-semibold cursor-pointer ${
                   deck.loop?.active
@@ -776,6 +779,7 @@ export function DeckPanel({
             <div className="flex items-center gap-1 rounded border border-white/[0.06] bg-ground px-1.5 py-0.5">
               <button
                 type="button"
+                aria-pressed={deck.keyLock}
                 onClick={() => onPitchChange(deckId, deck.pitchPercent, !deck.keyLock)}
                 className={`rounded border px-1.5 py-0.2 text-[10px] font-semibold cursor-pointer ${
                   deck.keyLock
@@ -792,9 +796,8 @@ export function DeckPanel({
                 disabled={karaokePitch <= -4}
                 onClick={() => {
                   const next = Math.max(-4, karaokePitch - 1);
-                  void setDeckPitch(deckId, next);
-                  setDeckPatch(deckId, { keyShiftSemitones: next });
-                  onKeyShiftChange(deckId, next);
+                  if (onKeyShiftChange) onKeyShiftChange(deckId, next);
+                  else void setDeckPitch(deckId, next);
                 }}
                 className="rounded p-0.5 text-muted hover:text-ink disabled:opacity-35 cursor-pointer"
                 title="Bajar 1 semitono (mín. -4)"
@@ -803,10 +806,10 @@ export function DeckPanel({
               </button>
               <button
                 type="button"
+                aria-label={`Reiniciar tono Deck ${deckId}`}
                 onClick={() => {
-                  void setDeckPitch(deckId, 0);
-                  setDeckPatch(deckId, { keyShiftSemitones: 0 });
-                  onKeyShiftChange(deckId, 0);
+                  if (onKeyShiftChange) onKeyShiftChange(deckId, 0);
+                  else void setDeckPitch(deckId, 0);
                 }}
                 className="min-w-8 text-center font-mono-tabular text-[10px] text-ink-soft cursor-pointer"
                 title="Reiniciar tono a 0"
@@ -819,9 +822,8 @@ export function DeckPanel({
                 disabled={karaokePitch >= 4}
                 onClick={() => {
                   const next = Math.min(4, karaokePitch + 1);
-                  void setDeckPitch(deckId, next);
-                  setDeckPatch(deckId, { keyShiftSemitones: next });
-                  onKeyShiftChange(deckId, next);
+                  if (onKeyShiftChange) onKeyShiftChange(deckId, next);
+                  else void setDeckPitch(deckId, next);
                 }}
                 className="rounded p-0.5 text-muted hover:text-ink disabled:opacity-35 cursor-pointer"
                 title="Subir 1 semitono (máx. +4)"
@@ -932,14 +934,20 @@ export function DeckPanel({
                       type="button"
                       aria-label={`Hot Cue ${slot}`}
                       onPointerDown={(e) => {
-                        if (deck.slipEnabled && cue && !e.shiftKey) {
+                        if (deck.slipEnabled && deck.playing && cue && !e.shiftKey) {
                           slipCueDownRef.current = slot;
                           slipCueClickGuardRef.current = slot;
                           triggerPadFlash(flashKey);
-                          onHotCueTrigger(deckId, slot);
+                          onHotCueTrigger(deckId, slot, true);
                         }
                       }}
                       onPointerUp={() => {
+                        if (slipCueDownRef.current === slot) {
+                          slipCueDownRef.current = null;
+                          onHotCueRelease?.(deckId, slot);
+                        }
+                      }}
+                      onPointerCancel={() => {
                         if (slipCueDownRef.current === slot) {
                           slipCueDownRef.current = null;
                           onHotCueRelease?.(deckId, slot);

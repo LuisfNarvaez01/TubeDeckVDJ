@@ -10,7 +10,7 @@ import { useSongRequestStore } from '../store/useSongRequestStore';
 
 const card = 'flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-ground p-4';
 const field =
-  'h-8 w-full rounded-lg border border-white/[0.08] bg-raised px-2.5 text-[12px] text-ink caret-deck-a placeholder:text-faint focus:border-white/25 focus:outline-none';
+  'h-8 w-full rounded-lg border border-white/[0.08] bg-raised px-2.5 text-[12px] text-ink caret-live placeholder:text-faint focus:border-white/25 focus:outline-none';
 const btn =
   'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-raised px-3 text-[12px] font-semibold text-ink-soft hover:border-white/20 hover:text-ink disabled:opacity-40 cursor-pointer';
 
@@ -83,14 +83,14 @@ export function GoogleReviewSettings(): ReactElement {
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-              <Star className="h-4 w-4 text-deck-a" />
+              <Star className="h-4 w-4 text-live" />
               Califica en Google
             </p>
             <p className="mt-0.5 text-[12px] leading-snug text-muted">
               Configurado desde tu negocio en Lantify POS. Se muestra en el celular cuando aceptas la canción de un cliente.
             </p>
           </div>
-          <span className="shrink-0 rounded-full border border-deck-a/30 bg-deck-a/10 px-2.5 py-0.5 text-[11px] font-semibold text-deck-a">
+          <span className="shrink-0 rounded-full border border-live/30 bg-live/10 px-2.5 py-0.5 text-[11px] font-semibold text-live">
             {ecosystemReview.enabled ? 'Activo' : 'Pausado en POS'}
           </span>
         </div>
@@ -121,7 +121,7 @@ export function GoogleReviewSettings(): ReactElement {
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-            <Star className="h-4 w-4 text-deck-a" />
+            <Star className="h-4 w-4 text-live" />
             Califica en Google
           </p>
           <p className="mt-0.5 text-[12px] leading-snug text-muted">
@@ -138,7 +138,7 @@ export function GoogleReviewSettings(): ReactElement {
             setSaved(false);
           }}
           className={`px-switch relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150 cursor-pointer ${
-            enabled ? 'bg-deck-a' : 'bg-white/15'
+            enabled ? 'bg-live' : 'bg-white/15'
           }`}
         >
           <span
@@ -201,7 +201,7 @@ export function GoogleReviewSettings(): ReactElement {
           {busy ? 'Guardando…' : 'Guardar'}
         </button>
         {saved ? (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-deck-a" role="status">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-live" role="status">
             <Check className="h-3.5 w-3.5" />
             Guardado
           </span>

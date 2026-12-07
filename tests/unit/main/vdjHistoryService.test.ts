@@ -211,4 +211,35 @@ describe('VdjHistoryService (SQLite v5 + incremental read-only sync)', () => {
 
     db.close();
   });
+
+  it('purges SQLite entries from the previous folder when switching folders', async () => {
+    const db = new DatabaseService(':memory:');
+    await db.init();
+
+    const dirA = makeTempDir('vdj-dir-a-');
+    const dirB = makeTempDir('vdj-dir-b-');
+
+    fs.writeFileSync(
+      path.join(dirA, '2026-12-01.m3u'),
+      '#EXTVDJ:<time>20:00</time><artist>Artista Viejo</artist><title>Cancion Vieja</title>\nC:\\old.mp3\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(dirB, '2026-12-07.m3u'),
+      '#EXTVDJ:<time>21:00</time><artist>Artista Nuevo</artist><title>Cancion Nueva</title>\nC:\\new.mp3\n',
+      'utf8'
+    );
+
+    const service = new VdjHistoryService(db, { candidateDirs: [dirA] });
+    await service.syncNow();
+    expect(service.listDays().map((d) => d.day)).toEqual(['2026-12-01']);
+
+    await service.setFolder(dirB);
+    expect(service.listDays().map((d) => d.day)).toEqual(['2026-12-07']);
+    expect(service.getDayEntries('2026-12-01')).toEqual([]);
+    const files = db.queryAll<{ file_path: string }>('SELECT file_path FROM vdj_history_files');
+    expect(files.map((f) => f.file_path)).toEqual([path.join(dirB, '2026-12-07.m3u')]);
+
+    db.close();
+  });
 });

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent,
@@ -212,6 +213,11 @@ export function SimpleBoothView({
 }: SimpleBoothViewProps): ReactElement {
   const [libraryTab, setLibraryTab] = useState<'youtube' | 'local'>('youtube');
   const [rightTab, setRightTab] = useState<'queue' | 'requests'>('queue');
+  const idPrefix = useId();
+  const youtubeTabRef = useRef<HTMLButtonElement | null>(null);
+  const localTabRef = useRef<HTMLButtonElement | null>(null);
+  const queueTabRef = useRef<HTMLButtonElement | null>(null);
+  const requestsTabRef = useRef<HTMLButtonElement | null>(null);
 
   const effectiveDuration = Math.max(
     0,
@@ -223,11 +229,13 @@ export function SimpleBoothView({
 
   const onTabKeyDown = (
     e: KeyboardEvent<HTMLButtonElement>,
-    toggle: () => void
+    activate: () => void,
+    targetRef: RefObject<HTMLButtonElement | null>
   ): void => {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
-      toggle();
+      activate();
+      targetRef.current?.focus();
     }
   };
 
@@ -414,11 +422,15 @@ export function SimpleBoothView({
               className="flex items-center gap-1 rounded-lg border border-white/[0.06] bg-ground p-0.5"
             >
               <button
+                ref={youtubeTabRef}
+                id={`${idPrefix}-tab-youtube`}
                 type="button"
                 role="tab"
                 aria-selected={libraryTab === 'youtube'}
+                aria-controls={`${idPrefix}-panel-youtube`}
+                tabIndex={libraryTab === 'youtube' ? 0 : -1}
                 onClick={() => setLibraryTab('youtube')}
-                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('local'))}
+                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('local'), localTabRef)}
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                   libraryTab === 'youtube' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
                 }`}
@@ -427,11 +439,15 @@ export function SimpleBoothView({
                 Buscar en YouTube
               </button>
               <button
+                ref={localTabRef}
+                id={`${idPrefix}-tab-local`}
                 type="button"
                 role="tab"
                 aria-selected={libraryTab === 'local'}
+                aria-controls={`${idPrefix}-panel-local`}
+                tabIndex={libraryTab === 'local' ? 0 : -1}
                 onClick={() => setLibraryTab('local')}
-                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('youtube'))}
+                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('youtube'), youtubeTabRef)}
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                   libraryTab === 'local' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
                 }`}
@@ -443,7 +459,12 @@ export function SimpleBoothView({
           </div>
 
           {libraryTab === 'youtube' ? (
-            <>
+            <div
+              id={`${idPrefix}-panel-youtube`}
+              role="tabpanel"
+              aria-labelledby={`${idPrefix}-tab-youtube`}
+              className="flex min-h-0 flex-1 flex-col gap-2"
+            >
               <div
                 role="group"
                 aria-label="Géneros y listas rápidas"
@@ -470,9 +491,16 @@ export function SimpleBoothView({
                 })}
               </div>
               <div className="min-h-0 flex-1">{searchContent}</div>
-            </>
+            </div>
           ) : (
-            <div className="min-h-0 flex-1">{localContent}</div>
+            <div
+              id={`${idPrefix}-panel-local`}
+              role="tabpanel"
+              aria-labelledby={`${idPrefix}-tab-local`}
+              className="min-h-0 flex-1"
+            >
+              {localContent}
+            </div>
           )}
         </section>
       </div>
@@ -490,11 +518,15 @@ export function SimpleBoothView({
             className="flex items-center gap-1 rounded-lg border border-white/[0.06] bg-ground p-0.5"
           >
             <button
+              ref={queueTabRef}
+              id={`${idPrefix}-tab-queue`}
               type="button"
               role="tab"
               aria-selected={rightTab === 'queue'}
+              aria-controls={`${idPrefix}-panel-queue`}
+              tabIndex={rightTab === 'queue' ? 0 : -1}
               onClick={() => setRightTab('queue')}
-              onKeyDown={(e) => onTabKeyDown(e, () => setRightTab('requests'))}
+              onKeyDown={(e) => onTabKeyDown(e, () => setRightTab('requests'), requestsTabRef)}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                 rightTab === 'queue' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
               }`}
@@ -503,11 +535,15 @@ export function SimpleBoothView({
               En cola ({queueCount})
             </button>
             <button
+              ref={requestsTabRef}
+              id={`${idPrefix}-tab-requests`}
               type="button"
               role="tab"
               aria-selected={rightTab === 'requests'}
+              aria-controls={`${idPrefix}-panel-requests`}
+              tabIndex={rightTab === 'requests' ? 0 : -1}
               onClick={() => setRightTab('requests')}
-              onKeyDown={(e) => onTabKeyDown(e, () => setRightTab('queue'))}
+              onKeyDown={(e) => onTabKeyDown(e, () => setRightTab('queue'), queueTabRef)}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                 rightTab === 'requests' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
               }`}
@@ -518,7 +554,12 @@ export function SimpleBoothView({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1">
+        <div
+          id={`${idPrefix}-panel-${rightTab}`}
+          role="tabpanel"
+          aria-labelledby={`${idPrefix}-tab-${rightTab}`}
+          className="min-h-0 flex-1"
+        >
           {rightTab === 'queue' ? queueContent : requestsContent}
         </div>
       </aside>

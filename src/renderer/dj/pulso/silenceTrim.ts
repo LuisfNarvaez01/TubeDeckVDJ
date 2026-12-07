@@ -35,6 +35,25 @@ export function isKaraokeTrack(title?: string, channel?: string): boolean {
   return KARAOKE_RE.test(title ?? '') || KARAOKE_RE.test(channel ?? '');
 }
 
+/** Whether Pulso Smart Cue In / Smart Outro should run on the active deck this tick. */
+export function shouldRunPulsoSilenceTrim(input: {
+  pulsoEnabled: boolean;
+  requestsOnly: boolean;
+  hasTrack: boolean;
+  isPlaying: boolean;
+  isTransitioning: boolean;
+  hasDsp: boolean;
+}): boolean {
+  return (
+    input.pulsoEnabled &&
+    !input.requestsOnly &&
+    input.hasTrack &&
+    input.isPlaying &&
+    !input.isTransitioning &&
+    input.hasDsp
+  );
+}
+
 /** Inhibition rules shared by Smart Cue In and Smart Outro. */
 export function isSilenceTrimInhibited(input: SilenceTrimInhibitInput): boolean {
   if (input.isKaraoke || isKaraokeTrack(input.title, input.channel)) return true;

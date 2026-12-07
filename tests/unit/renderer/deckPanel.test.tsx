@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { DeckPanel } from '../../../src/renderer/components/DeckPanel';
 import { attachKaraokeEngine, useKaraokeAudioStore } from '../../../src/renderer/karaoke/karaokeAudio';
 import { useDeckStore } from '../../../src/renderer/store/useDeckStore';
@@ -141,5 +141,67 @@ describe('DeckPanel (Full DJ Controls)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'FX' }));
     expect(screen.getByRole('button', { name: /^echo$/i })).toBeTruthy();
+
+    // Accessibility attributes: aria-pressed on toggles and aria-label on reset pitch
+    expect(screen.getByRole('button', { name: 'SYNC' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'PFL' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'LOOP' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Key' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Reiniciar tono Deck A' })).toBeTruthy();
+  });
+
+  it('delegates key shift without double-calling setKaraokePitch and gates slip Hot Cue to playing pointerDown', () => {
+    const setKaraokePitch = vi.fn(async () => {});
+    attachKaraokeEngine({
+      setKaraokePitch,
+      setVocalReduction: vi.fn()
+    } as unknown as AudioDspEngine);
+    const onKeyShiftChange = vi.fn();
+    const onHotCueTrigger = vi.fn();
+
+    useDeckStore.getState().setDeckPatch('A', {
+      playing: true,
+      slipEnabled: true,
+      hotCues: [{ slot: 1, timeSec: 12, label: 'Cue 1', color: '#0EA5E9' }]
+    });
+
+    render(
+      <DeckPanel
+        deckId="A"
+        onTogglePlay={vi.fn()}
+        onSeek={vi.fn()}
+        onToggleCueMonitor={vi.fn()}
+        onPitchChange={vi.fn()}
+        onKeyShiftChange={onKeyShiftChange}
+        onHotCueTrigger={onHotCueTrigger}
+        onHotCueClear={vi.fn()}
+        onAutoLoop={vi.fn()}
+        onToggleLoopExit={vi.fn()}
+        onLoopIn={vi.fn()}
+        onLoopOut={vi.fn()}
+        onTapBpm={vi.fn()}
+        onAdjustBpmHalfDouble={vi.fn()}
+        onSync={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Key Shift + Deck A' }));
+    expect(onKeyShiftChange).toHaveBeenCalledTimes(1);
+    expect(onKeyShiftChange).toHaveBeenCalledWith('A', 1);
+    expect(setKaraokePitch).not.toHaveBeenCalled();
+
+    // PointerDown while playing triggers slipTrigger=true; click does not
+    const hc1 = screen.getByRole('button', { name: 'Hot Cue 1' });
+    fireEvent.pointerDown(hc1);
+    expect(onHotCueTrigger).toHaveBeenLastCalledWith('A', 1, true);
+    fireEvent.click(hc1);
+    expect(onHotCueTrigger).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      useDeckStore.getState().setDeckPatch('A', { playing: false });
+    });
+    fireEvent.pointerDown(hc1);
+    fireEvent.click(hc1);
+    expect(onHotCueTrigger).toHaveBeenLastCalledWith('A', 1);
   });
 });

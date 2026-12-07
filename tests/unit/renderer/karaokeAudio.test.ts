@@ -1,4 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import type { AudioDspEngine } from '../../../src/renderer/audio/AudioDspEngine';
+import {
+  attachKaraokeEngine,
+  setDeckPitch,
+  setDeckVocalReduction,
+  useKaraokeAudioStore
+} from '../../../src/renderer/karaoke/karaokeAudio';
+import { useDeckStore } from '../../../src/renderer/store/useDeckStore';
 import { PitchShiftCore } from '../../../src/renderer/karaoke/pitchShiftCore';
 import { ScoreSession, chromaFromSpectrum, decideScoringMode, dominantClasses, micFailureState } from '../../../src/renderer/karaoke/scoring';
 import { pitchClass, yinPitch } from '../../../src/renderer/karaoke/yin';
@@ -109,5 +117,32 @@ describe('pitch shift keeps the tempo', () => {
     const core = new PitchShiftCore(1);
     core.setSemitones(12);
     expect(core.ratio).toBeCloseTo(2 ** (4 / 12), 6);
+  });
+});
+
+describe('karaokeAudio engine sync', () => {
+  beforeEach(() => {
+    attachKaraokeEngine(null);
+    useKaraokeAudioStore.setState({ pitch: { A: 0, B: 0 }, vocal: { A: false, B: false } });
+    useDeckStore.getState().setDeckPatch('A', { keyShiftSemitones: 0 });
+    useDeckStore.getState().setDeckPatch('B', { keyShiftSemitones: 0 });
+  });
+
+  it('re-applies stored pitch and vocal reduction when engine attaches and syncs keyShiftSemitones', async () => {
+    await setDeckPitch('A', 2);
+    setDeckVocalReduction('B', true);
+    expect(useDeckStore.getState().decks.A.keyShiftSemitones).toBe(2);
+
+    const setKaraokePitch = vi.fn(async () => {});
+    const setVocalReduction = vi.fn();
+    attachKaraokeEngine({
+      setKaraokePitch,
+      setVocalReduction
+    } as unknown as AudioDspEngine);
+
+    expect(setKaraokePitch).toHaveBeenCalledWith('A', 2);
+    expect(setKaraokePitch).not.toHaveBeenCalledWith('B', expect.anything());
+    expect(setVocalReduction).toHaveBeenCalledWith('A', false);
+    expect(setVocalReduction).toHaveBeenCalledWith('B', true);
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import type { YouTubeTrack } from '../../../src/shared/types';
 import { App } from '../../../src/renderer/App';
@@ -226,10 +226,16 @@ describe('SimpleBoothView and simpleMode components', () => {
     const audiosInSimple = Array.from(container.querySelectorAll('audio'));
     expect(audiosInSimple.every((el, idx) => el === initialAudios[idx])).toBe(true);
 
-    // Switch back to Vista DJ via keyboard arrow on the segmented control
+    // Switch back to Vista DJ via keyboard arrow on the segmented control (roving tabindex + focus)
+    expect(simpleRadio.getAttribute('tabindex')).toBe('0');
+    const djRadio = screen.getByRole('radio', { name: 'DJ' });
+    expect(djRadio.getAttribute('tabindex')).toBe('-1');
+    simpleRadio.focus();
     fireEvent.keyDown(simpleRadio, { key: 'ArrowLeft' });
     expect(localStorage.getItem(VIEW_MODE_STORAGE_KEY)).toBe('dj');
     expect(screen.queryByRole('main', { name: 'Vista sencilla' })).toBeNull();
+    expect(document.activeElement).toBe(djRadio);
+    expect(djRadio.getAttribute('tabindex')).toBe('0');
 
     const canvasBackInDj = stageSection.querySelector('canvas');
     expect(canvasBackInDj === initialCanvas).toBe(true);
@@ -272,7 +278,17 @@ describe('SimpleBoothView and simpleMode components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Intentar otra versión/ }));
     expect(onRetryActive).toHaveBeenCalledTimes(1);
 
-    // Switch Qué sigue tab to Pedidos QR (2)
+    // Switch Qué sigue tab to Pedidos QR (2) + ARIA tablist/tabpanel & roving tabindex
+    const ytTab = screen.getByRole('tab', { name: /Buscar en YouTube/ });
+    const localTab = screen.getByRole('tab', { name: /Archivos del PC/ });
+    expect(ytTab.getAttribute('tabindex')).toBe('0');
+    expect(localTab.getAttribute('tabindex')).toBe('-1');
+    ytTab.focus();
+    fireEvent.keyDown(ytTab, { key: 'ArrowRight' });
+    expect(localTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(localTab);
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(2);
+
     expect(screen.getByText('Lista en cola')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: /Pedidos QR \(2\)/ }));
     expect(screen.getByText('Lista pedidos QR')).toBeTruthy();
@@ -283,5 +299,113 @@ describe('SimpleBoothView and simpleMode components', () => {
     render(<App />);
     expect(screen.getByRole('radio', { name: 'Sencilla' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('main', { name: 'Vista sencilla' })).toBeTruthy();
+  });
+
+  function installTubedeckStub(overrides: Record<string, unknown> = {}): void {
+    const base: Record<string, unknown> = {
+      startSession: vi.fn(async () => ({ success: true, data: { id: 's1' } })),
+      listCrates: vi.fn(async () => ({ success: true, data: [] })),
+      listMidiMappings: vi.fn(async () => ({ success: true, data: [] })),
+      listDisplays: vi.fn(async () => ({ success: true, data: [] })),
+      getYtDlpStatus: vi.fn(async () => ({ success: true, data: { ready: true, version: '1' } })),
+      getUpdateStatus: vi.fn(async () => ({ success: true, data: null })),
+      onDisplaysChanged: vi.fn(() => () => {}),
+      onOutputClosed: vi.fn(() => () => {}),
+      onUpdateStatus: vi.fn(() => () => {}),
+      ...overrides
+    };
+    (window as unknown as { tubedeckAPI?: unknown }).tubedeckAPI = base;
+  }
+
+  it('clears search on "Todos" chip, resets active chip when typing, and surfaces standby error while active deck plays', async () => {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY, 'simple');
+    const getDjSuggestions = vi.fn(async () => ({
+      success: true as const,
+      data: { suggestions: [], reason: 'empty' }
+    }));
+    const searchYouTube = vi.fn(async () => ({
+      success: true as const,
+      data: { items: [TRACK_2], hasMore: false }
+    }));
+    installTubedeckStub({ getDjSuggestions, searchYouTube });
+
+    render(<App />);
+
+    // Select a genre chip, wait for search to finish, then type manually -> chip resets to "Todos"
+    const salsaChip = screen.getByRole('button', { name: 'Salsa' });
+    fireEvent.click(salsaChip);
+    expect(salsaChip.getAttribute('aria-pressed')).toBe('true');
+    await vi.waitFor(() => {
+      expect((screen.getByRole('button', { name: 'Todos' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    const searchBox = screen.getByRole('textbox', { name: 'Buscar en YouTube' });
+    fireEvent.change(searchBox, { target: { value: 'diomedes' } });
+    expect(screen.getByRole('button', { name: 'Todos' }).getAttribute('aria-pressed')).toBe('true');
+
+    // Click "Todos" chip -> clears search input & results
+    fireEvent.click(screen.getByRole('button', { name: 'Todos' }));
+    await vi.waitFor(() => {
+      expect(useLibraryStore.getState().searchInput).toBe('');
+      expect(useLibraryStore.getState().searchResults).toEqual([]);
+    });
+
+    // While Deck A plays, a failed load on Deck B still displays alert + "Intentar otra versión"
+    act(() => {
+      useDeckStore.setState((st) => ({
+        decks: {
+          A: { ...st.decks.A, track: TRACK_1, playing: true, error: null },
+          B: { ...st.decks.B, track: TRACK_2, playing: false, error: 'Stream expirado' }
+        }
+      }));
+    });
+    const alertEl = await screen.findByRole('alert');
+    expect(alertEl.textContent).toContain('Cali Pachanguero');
+    expect(alertEl.textContent).toContain('Stream expirado');
+    expect(screen.getByRole('button', { name: /Intentar otra versión/ })).toBeTruthy();
+  });
+
+  it('handleSimpleNextSong advances to the queue instead of repeating an already-played paused deck', async () => {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY, 'simple');
+    const resolveLocalFile = vi.fn(async () => ({
+      success: true as const,
+      data: {
+        videoId: LOCAL_TRACK.videoId,
+        audioUrl: 'file:///D:/Musica/tarde.mp4',
+        videoUrl: 'file:///D:/Musica/tarde.mp4',
+        muxedUrl: 'file:///D:/Musica/tarde.mp4',
+        isLocal: true
+      }
+    }));
+    installTubedeckStub({
+      resolveLocalFile,
+      getTrackMeta: vi.fn(async () => ({ success: true, data: null })),
+      getRelatedTracks: vi.fn(async () => ({ success: true, data: [] })),
+      getRecommendedTracks: vi.fn(async () => ({ success: true, data: [] }))
+    });
+
+    // Simulate post-crossfade state: crossfader on B (1), A paused holding TRACK_1
+    useMixerStore.setState({ crossfader: 1, masterGain: 0.85 });
+    useDeckStore.setState((st) => ({
+      decks: {
+        A: { ...st.decks.A, track: TRACK_1, playing: false, error: null },
+        B: { ...st.decks.B, track: TRACK_2, playing: true, error: null }
+      }
+    }));
+
+    render(<App />);
+
+    // Add LOCAL_TRACK to App's live queue via the "Archivos del PC" tab
+    fireEvent.click(screen.getByRole('tab', { name: /Archivos del PC/ }));
+    fireEvent.click(screen.getByRole('button', { name: /A la cola: Tarde Lo Conocí/ }));
+    expect(useLibraryStore.getState().queue).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Siguiente canción/ }));
+
+    // Should dequeue LOCAL_TRACK and load it onto A instead of repeating TRACK_1 on A
+    await vi.waitFor(() => {
+      expect(useLibraryStore.getState().queue).toHaveLength(0);
+      expect(useDeckStore.getState().decks.A.track?.videoId).toBe(LOCAL_TRACK.videoId);
+    });
   });
 });

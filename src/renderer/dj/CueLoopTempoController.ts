@@ -202,14 +202,20 @@ export class CueLoopTempoController {
     bpm?: number | null,
     durationSec?: number,
     nowMs = Date.now(),
-    rate = 1
+    rate = 1,
+    options?: { slipTrigger?: boolean; isPaused?: boolean }
   ): Promise<HotCue> {
     if (slot < 1 || slot > 8) {
       throw new Error(`Invalid hot cue slot ${slot}`);
     }
     const existing = this.hotCues.find((c) => c.slot === slot);
     if (existing) {
-      if (this.slipEnabled && !this.slipGhostActive) {
+      if (
+        this.slipEnabled &&
+        !this.slipGhostActive &&
+        options?.slipTrigger === true &&
+        !options?.isPaused
+      ) {
         this.startSlip(currentTimeSec, rate, nowMs);
       }
       await this.media.seek(existing.timeSec);

@@ -44,11 +44,6 @@ function sameWeekdayHourSlot(playedAt: number, nowMs: number): boolean {
   return diff <= 60;
 }
 
-function isUnderRoot(filePath: string, rootDir: string): boolean {
-  const rel = path.relative(path.resolve(rootDir), path.resolve(filePath));
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
 /**
  * Read-only indexer for VirtualDJ daily `.m3u` / `.m3u8` history files.
  * Never writes, renames, or deletes anything inside VirtualDJ folders.
@@ -298,10 +293,10 @@ export class VdjHistoryService {
       entriesImported += parsed.length;
     }
 
-    // Remove entries for files inside this folder that were deleted from disk.
+    // Remove entries for files deleted from disk or belonging to a previous folder.
     const stalePaths = existingRows
       .map((r) => String(r.file_path))
-      .filter((p) => isUnderRoot(p, folder) && !scannedPaths.has(p));
+      .filter((p) => !scannedPaths.has(p));
     if (stalePaths.length > 0) {
       this.db.transaction(() => {
         for (const stale of stalePaths) {

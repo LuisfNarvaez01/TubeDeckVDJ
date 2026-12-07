@@ -27,6 +27,7 @@ interface SearchBrowserTabProps {
   crates?: Crate[];
   onAddToCrate?: (crateId: string, track: YouTubeTrack) => void;
   simpleMode?: boolean;
+  onQueryChange?: (q: string) => void;
 }
 
 type SearchQuickFilter = 'all' | 'karaoke' | 'remix';
@@ -65,7 +66,8 @@ export function SearchBrowserTab({
   onCuePreview,
   crates = [],
   onAddToCrate,
-  simpleMode = false
+  simpleMode = false,
+  onQueryChange
 }: SearchBrowserTabProps): ReactElement {
   const [targetCrateId, setTargetCrateId] = useState<string>('');
   const [quickFilter, setQuickFilter] = useState<SearchQuickFilter>('all');
@@ -237,12 +239,17 @@ export function SearchBrowserTab({
           <input
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setQuery(v);
+              onQueryChange?.(v);
+            }}
             onPaste={(e) => {
               const pasted = e.clipboardData.getData('text');
               if (playlistIdFromText(pasted)) {
                 e.preventDefault();
                 setQuery(pasted);
+                onQueryChange?.(pasted);
                 void runSearch(pasted);
               }
             }}
@@ -254,7 +261,10 @@ export function SearchBrowserTab({
             <button
               type="button"
               aria-label="Limpiar búsqueda"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('');
+                onQueryChange?.('');
+              }}
               className="rounded p-0.5 text-faint hover:text-ink cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />

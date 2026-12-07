@@ -223,4 +223,26 @@ describe('QueueAndAutomixEngine', () => {
     engine.clear();
     expect(engine.getQueue()).toHaveLength(0);
   });
+
+  it('tracks ready-next claims on decks and clears stale outgoing claims', () => {
+    const engine = new QueueAndAutomixEngine();
+    const t1 = makeTrack('yt000000010', 'Song A');
+    const t2 = makeTrack('yt000000011', 'Song B');
+
+    engine.claimDeckForManualLoad('A', t1);
+    expect(engine.hasReadyNextTrack('A')).toBe(true);
+    expect(engine.hasReadyNextTrack('B')).toBe(false);
+
+    // Once deck A leaves air (crossfade out), clearing its claim prevents Simple "Siguiente" from repeating it
+    engine.clearDeckClaim('A');
+    expect(engine.hasReadyNextTrack('A')).toBe(false);
+
+    // Preloaded queue item is ready until consumed
+    const qItem = engine.enqueue(t2, 'user');
+    engine.claimDeckForManualLoad('B', t2);
+    expect(engine.hasReadyNextTrack('B')).toBe(true);
+    expect(engine.consumeDeckClaim('B')).toBeNull();
+    expect(engine.hasReadyNextTrack('B')).toBe(false);
+    expect(qItem.status).toBe('pending');
+  });
 });

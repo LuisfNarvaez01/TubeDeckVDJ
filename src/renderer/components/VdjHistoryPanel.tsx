@@ -190,7 +190,7 @@ export function VdjHistoryPanel({ onAddTracksToQueue }: VdjHistoryPanelProps): R
             type="button"
             disabled={entries.length === 0}
             onClick={() => void handleBuildQueue()}
-            className="inline-flex items-center gap-1 rounded border border-deck-a/40 bg-deck-a/10 px-2.5 py-1 text-[11px] font-semibold text-deck-a hover:bg-deck-a/15 disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded border border-live/40 bg-live/10 px-2.5 py-1 text-[11px] font-semibold text-live hover:bg-live/15 disabled:opacity-40 cursor-pointer"
           >
             <ListPlus className="h-3.5 w-3.5" />
             Armar cola del día en YouTube

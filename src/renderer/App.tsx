@@ -105,6 +105,7 @@ import {
 import {
   createSilenceTrimState,
   isSilenceTrimInhibited,
+  shouldRunPulsoSilenceTrim,
   stepSmartCueIn,
   stepSmartOutro,
   type SilenceTrimState
@@ -278,7 +279,21 @@ function ConnectedSimpleBoothView({
   const onAirDeck: DeckId = crossfader <= 0.5 ? 'A' : 'B';
   const otherDeck: DeckId = onAirDeck === 'A' ? 'B' : 'A';
   const activeDeck: DeckId = decks[onAirDeck].track || !decks[otherDeck].playing ? onAirDeck : otherDeck;
+  const standbyDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
   const active = decks[activeDeck];
+  const standby = decks[standbyDeck];
+
+  const standbyErrorTitle = standby.track
+    ? cleanTrackTitleForOsd(standby.track.title) || standby.track.title
+    : '';
+  const visibleError =
+    active.error ??
+    (standby.error
+      ? standbyErrorTitle
+        ? `No se pudo poner «${standbyErrorTitle}»: ${standby.error}`
+        : standby.error
+      : null);
+  const retryDeck: DeckId = active.error ? activeDeck : standby.error ? standbyDeck : activeDeck;
 
   const matchingRequest = active.track
     ? requests.find(
@@ -300,7 +315,7 @@ function ConnectedSimpleBoothView({
       activeTrack={active.track}
       activePlaying={active.playing}
       activeLoading={active.loading}
-      activeError={active.error}
+      activeError={visibleError}
       currentTimeSec={active.currentTimeSec}
       durationSec={active.durationSec}
       originLabel={originLabel}
@@ -321,7 +336,7 @@ function ConnectedSimpleBoothView({
       onNextSong={onNextSong}
       onMasterGainChange={onMasterGainChange}
       onToggleOutputWindow={onToggleOutputWindow}
-      onRetryActive={() => onRetryDeck(activeDeck)}
+      onRetryActive={() => onRetryDeck(retryDeck)}
       onSelectBarChip={onSelectBarChip}
     />
   );
@@ -330,6 +345,10 @@ function ConnectedSimpleBoothView({
 export function App(): ReactElement {
   const [viewMode, setViewMode] = useState<BoothViewMode>(readSavedViewMode);
   const viewModeRef = useRef<BoothViewMode>(viewMode);
+  const viewModeRadioRefs = useRef<Record<BoothViewMode, HTMLButtonElement | null>>({
+    dj: null,
+    simple: null
+  });
   useEffect(() => {
     viewModeRef.current = viewMode;
   }, [viewMode]);
@@ -762,18 +781,47 @@ export function App(): ReactElement {
     [ensureAudioInitialized, stopCuePreview]
   );
 
+  const syncPulsoEchoOff = useCallback(
+    (deck: DeckId) => {
+      const st = useDeckStore.getState().decks[deck];
+      if (st.audioFx.echo.enabled) {
+        setDeckPatch(deck, {
+          audioFx: {
+            ...st.audioFx,
+            echo: { ...st.audioFx.echo, enabled: false }
+          }
+        });
+      }
+    },
+    [setDeckPatch]
+  );
+
+  const resetActivePulsoTransitionDsp = useCallback(
+    (dsp: AudioDspEngine | null | undefined) => {
+      const anim = crossfadeAnimRef.current;
+      if (!anim?.active || !anim.pulsoStrategy) return;
+      const { fromDeck, toDeck, pulsoStrategy, pulsoEchoActive } = anim;
+      anim.pulsoStrategy = null;
+      anim.pulsoEchoActive = false;
+      resetPulsoDeckDsp(dsp, fromDeck);
+      resetPulsoDeckDsp(dsp, toDeck);
+      if (pulsoStrategy === 'echo-cut' || pulsoEchoActive) {
+        syncPulsoEchoOff(fromDeck);
+        syncPulsoEchoOff(toDeck);
+      }
+    },
+    [syncPulsoEchoOff]
+  );
+
   const cancelAutoCrossfade = useCallback(() => {
     if (crossfadeAnimRef.current?.active) {
-      const { fromDeck, toDeck, pulsoStrategy } = crossfadeAnimRef.current;
+      const { fromDeck } = crossfadeAnimRef.current;
       decksSyncRef.current?.[fromDeck].setTemporaryBend(1);
-      if (pulsoStrategy) {
-        resetPulsoDeckDsp(dspRef.current, fromDeck);
-        resetPulsoDeckDsp(dspRef.current, toDeck);
-      }
+      resetActivePulsoTransitionDsp(dspRef.current);
       crossfadeAnimRef.current = null;
       useMixerStore.getState().setAutoFadeState(false, null);
     }
-  }, []);
+  }, [resetActivePulsoTransitionDsp]);
 
   const startUnifiedCrossfade = useCallback(
     async (
@@ -783,14 +831,11 @@ export function App(): ReactElement {
       pauseOutgoingOnComplete = true
     ) => {
       const fromDeck: DeckId = toDeck === 'A' ? 'B' : 'A';
+      cancelAutoCrossfade();
+      queueEngineRef.current.clearDeckClaim(fromDeck);
       const syncs = decksSyncRef.current;
       const decksNow = useDeckStore.getState().decks;
       const toTrack = decksNow[toDeck].track;
-
-      if (crossfadeAnimRef.current?.active && crossfadeAnimRef.current.pulsoStrategy) {
-        resetPulsoDeckDsp(dspRef.current, crossfadeAnimRef.current.fromDeck);
-        resetPulsoDeckDsp(dspRef.current, crossfadeAnimRef.current.toDeck);
-      }
 
       if (syncs && toTrack && syncs[toDeck].isPaused()) {
         try {
@@ -849,7 +894,7 @@ export function App(): ReactElement {
         pulsoEchoActive: false
       };
     },
-    [setDeckPatch]
+    [cancelAutoCrossfade, setDeckPatch]
   );
 
   // Initialize displays, yt-dlp, updater, local library, taste profile, batch download progress, MIDI, WebGL & WebRTC
@@ -1261,14 +1306,13 @@ export function App(): ReactElement {
 
         if (rawP >= 1) {
           syncs?.[cAnim.fromDeck].setTemporaryBend(1);
-          if (cAnim.pulsoStrategy) {
-            resetPulsoDeckDsp(dsp, cAnim.fromDeck);
-            resetPulsoDeckDsp(dsp, cAnim.toDeck);
-          }
+          resetActivePulsoTransitionDsp(dsp);
           if (cAnim.pauseOutgoingOnComplete && syncs) {
             syncs[cAnim.fromDeck].pause();
             setDeckPatch(cAnim.fromDeck, { playing: false });
           }
+          queueEngineRef.current.clearDeckClaim(cAnim.fromDeck);
+          queueEngineRef.current.clearDeckClaim(cAnim.toDeck);
           crossfadeAnimRef.current = null;
           useMixerStore.getState().setAutoFadeState(false, null);
         }
@@ -1611,12 +1655,16 @@ export function App(): ReactElement {
           const pulsoSt = usePulsoStore.getState();
           let forceOutro = false;
           if (
-            pulsoSt.enabled &&
-            lib.automixEnabled &&
-            deckState.track &&
-            deckState.playing &&
-            !isTransitioning &&
-            dsp
+            shouldRunPulsoSilenceTrim({
+              pulsoEnabled: pulsoSt.enabled,
+              requestsOnly,
+              hasTrack: Boolean(deckState.track),
+              isPlaying: deckState.playing,
+              isTransitioning,
+              hasDsp: Boolean(dsp)
+            }) &&
+            dsp &&
+            deckState.track
           ) {
             const vu = dsp.readVuLevel(activeDeck);
             const chMixer = stMixer.channels[activeDeck];
@@ -1853,7 +1901,7 @@ export function App(): ReactElement {
       decksSyncRef.current?.B.dispose();
       void dspRef.current?.dispose();
     };
-  }, [loadTrackOntoDeck, setDeckPatch, startUnifiedCrossfade]);
+  }, [loadTrackOntoDeck, resetActivePulsoTransitionDsp, setDeckPatch, startUnifiedCrossfade]);
 
   const handleLoadToDeck = async (deck: DeckId, track: YouTubeTrack) => {
     try {
@@ -1990,13 +2038,11 @@ export function App(): ReactElement {
 
   const handleKeyShiftChange = useCallback(
     async (deck: DeckId, semitones: number) => {
-      const clamped = Math.max(-4, Math.min(4, Math.round(semitones)));
       const { dsp } = await ensureAudioInitialized();
       dsp.setKeyShift(deck, 0);
-      await setDeckPitch(deck, clamped);
-      setDeckPatch(deck, { keyShiftSemitones: clamped });
+      await setDeckPitch(deck, semitones);
     },
-    [ensureAudioInitialized, setDeckPatch]
+    [ensureAudioInitialized]
   );
 
   const ytAccess = useYouTubeAccess();
@@ -2189,6 +2235,9 @@ export function App(): ReactElement {
       beatDiv?: FxBeatDivision
     ) => {
       const { dsp } = await ensureAudioInitialized();
+      if (fx === 'echo') {
+        resetActivePulsoTransitionDsp(dsp);
+      }
       const st = useDeckStore.getState().decks[d];
       const resolvedDiv = beatDiv ?? st.audioFx[fx].beatDiv;
       dsp.setDeckFx(d, fx, enabled, wet, st.bpm, resolvedDiv);
@@ -2199,7 +2248,7 @@ export function App(): ReactElement {
         }
       });
     },
-    [ensureAudioInitialized, setDeckPatch]
+    [ensureAudioInitialized, resetActivePulsoTransitionDsp, setDeckPatch]
   );
 
   const handleTriggerSample = useCallback(
@@ -2286,8 +2335,18 @@ export function App(): ReactElement {
         const deck: DeckId = action.startsWith('deckA') ? 'A' : 'B';
         const slot = Number(action.split('.').pop());
         if (slot >= 1 && slot <= 8 && cueCtrlsRef.current && decksSyncRef.current) {
+          const st = useDeckStore.getState().decks[deck];
+          const sync = decksSyncRef.current[deck];
           void cueCtrlsRef.current[deck]
-            .triggerHotCue(slot, decksSyncRef.current[deck].getCurrentTime())
+            .triggerHotCue(
+              slot,
+              sync.getCurrentTime(),
+              st.bpm,
+              sync.getDuration() || st.durationSec,
+              Date.now(),
+              1 + st.pitchPercent / 100,
+              { slipTrigger: false, isPaused: sync.isPaused() }
+            )
             .then(() => {
               setDeckPatch(deck, { hotCues: cueCtrlsRef.current![deck].getHotCues() });
             });
@@ -2466,6 +2525,7 @@ export function App(): ReactElement {
     const decksNow = useDeckStore.getState().decks;
 
     const transitionToOther = async (): Promise<void> => {
+      queueEngineRef.current.clearDeckClaim(activeDeck);
       if (decksNow[activeDeck].playing) {
         await startUnifiedCrossfade(otherDeck, 3, 'smart-crossfade', true);
       } else {
@@ -2479,7 +2539,13 @@ export function App(): ReactElement {
       }
     };
 
-    if (decksNow[otherDeck].track && !decksNow[otherDeck].error) {
+    if (
+      decksNow[otherDeck].track &&
+      !decksNow[otherDeck].error &&
+      queueEngineRef.current.hasReadyNextTrack(otherDeck)
+    ) {
+      queueEngineRef.current.consumeDeckClaim(otherDeck);
+      libraryStore.setQueue(queueEngineRef.current.getQueue());
       await transitionToOther();
       return;
     }
@@ -2535,17 +2601,38 @@ export function App(): ReactElement {
       queueEngineRef.current.claimDeckForManualLoad(deck, nextTrack);
       libraryStore.setQueue(queueEngineRef.current.getQueue());
       await loadTrackOntoDeck(deck, nextTrack).catch(() => {});
-      if (!useDeckStore.getState().decks[deck].error && !useDeckStore.getState().decks[deck].playing) {
-        await handleTogglePlay(deck);
+      const decksAfter = useDeckStore.getState().decks;
+      if (!decksAfter[deck].error) {
+        const other: DeckId = deck === 'A' ? 'B' : 'A';
+        if (decksAfter[other].playing) {
+          await startUnifiedCrossfade(deck, 3, 'smart-crossfade', true);
+        } else if (!decksAfter[deck].playing) {
+          await handleTogglePlay(deck);
+        }
       }
     },
-    [handleTogglePlay, libraryStore, loadTrackOntoDeck]
+    [handleTogglePlay, libraryStore, loadTrackOntoDeck, startUnifiedCrossfade]
   );
 
   const handleSelectBarChip = useCallback(async (chip: SimpleBarChip) => {
     setSimpleBarChip(chip.id);
-    if (chip.id === 'todos') return;
     const api = window.tubedeckAPI;
+    if (chip.id === 'todos') {
+      useLibraryStore.getState().setSearchInput('');
+      useLibraryStore.getState().setSearchResults([]);
+      if (api?.getDjSuggestions) {
+        setSimpleChipBusy(true);
+        try {
+          const res = await api.getDjSuggestions({ excludeVideoIds: [] });
+          if (res?.success && res.data.suggestions.length > 0) {
+            useLibraryStore.getState().setSearchResults(res.data.suggestions);
+          }
+        } finally {
+          setSimpleChipBusy(false);
+        }
+      }
+      return;
+    }
     if (!api) return;
     setSimpleChipBusy(true);
     try {
@@ -2729,7 +2816,7 @@ export function App(): ReactElement {
         setDeckPatch(d, { playing: true, currentTimeSec: sync.getCurrentTime() });
       }}
       onBrake={handleBrake}
-      onHotCueTrigger={async (d, slot) => {
+      onHotCueTrigger={async (d, slot, slipTrigger = false) => {
         const { cueCtrls, decks } = await ensureAudioInitialized();
         const st = useDeckStore.getState().decks[d];
         await cueCtrls[d].triggerHotCue(
@@ -2738,7 +2825,8 @@ export function App(): ReactElement {
           st.bpm,
           decks[d].getDuration() || st.durationSec,
           Date.now(),
-          1 + st.pitchPercent / 100
+          1 + st.pitchPercent / 100,
+          { slipTrigger: Boolean(slipTrigger), isPaused: decks[d].isPaused() }
         );
         setDeckPatch(d, { hotCues: cueCtrls[d].getHotCues() });
       }}
@@ -2888,6 +2976,7 @@ export function App(): ReactElement {
   const renderSearchTab = (simpleMode = false): ReactElement => (
     <SearchBrowserTab
       simpleMode={simpleMode}
+      onQueryChange={simpleMode ? () => setSimpleBarChip('todos') : undefined}
       onLoadToDeck={handleLoadToDeck}
       onAddToQueue={(tracks) => {
         queueEngineRef.current.enqueueMany(tracks, 'user');
@@ -3150,14 +3239,25 @@ export function App(): ReactElement {
             ).map(([mode, label]) => (
               <button
                 key={mode}
+                ref={(el) => {
+                  viewModeRadioRefs.current[mode] = el;
+                }}
                 type="button"
                 role="radio"
                 aria-checked={viewMode === mode}
+                tabIndex={viewMode === mode ? 0 : -1}
                 onClick={() => handleViewModeChange(mode)}
                 onKeyDown={(e) => {
-                  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  if (
+                    e.key === 'ArrowLeft' ||
+                    e.key === 'ArrowRight' ||
+                    e.key === 'ArrowUp' ||
+                    e.key === 'ArrowDown'
+                  ) {
                     e.preventDefault();
-                    handleViewModeChange(viewMode === 'dj' ? 'simple' : 'dj');
+                    const next: BoothViewMode = viewMode === 'dj' ? 'simple' : 'dj';
+                    handleViewModeChange(next);
+                    viewModeRadioRefs.current[next]?.focus();
                   }
                 }}
                 className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
@@ -3468,34 +3568,19 @@ export function App(): ReactElement {
           }}
           onEqChange={async (d, b: EqBand, db) => {
             const { dsp } = await ensureAudioInitialized();
-            if (crossfadeAnimRef.current?.active && crossfadeAnimRef.current.pulsoStrategy) {
-              const { fromDeck, toDeck } = crossfadeAnimRef.current;
-              crossfadeAnimRef.current.pulsoStrategy = null;
-              resetPulsoDeckDsp(dsp, fromDeck);
-              resetPulsoDeckDsp(dsp, toDeck);
-            }
+            resetActivePulsoTransitionDsp(dsp);
             dsp.setEq(d, b, db);
             mixerStore.setEqValue(d, b, db);
           }}
           onEqKillToggle={async (d, b: EqBand, kill) => {
             const { dsp } = await ensureAudioInitialized();
-            if (crossfadeAnimRef.current?.active && crossfadeAnimRef.current.pulsoStrategy) {
-              const { fromDeck, toDeck } = crossfadeAnimRef.current;
-              crossfadeAnimRef.current.pulsoStrategy = null;
-              resetPulsoDeckDsp(dsp, fromDeck);
-              resetPulsoDeckDsp(dsp, toDeck);
-            }
+            resetActivePulsoTransitionDsp(dsp);
             dsp.setEqKill(d, b, kill);
             mixerStore.setEqKill(d, b, kill);
           }}
           onColorFilterChange={async (d, a) => {
             const { dsp } = await ensureAudioInitialized();
-            if (crossfadeAnimRef.current?.active && crossfadeAnimRef.current.pulsoStrategy) {
-              const { fromDeck, toDeck } = crossfadeAnimRef.current;
-              crossfadeAnimRef.current.pulsoStrategy = null;
-              resetPulsoDeckDsp(dsp, fromDeck);
-              resetPulsoDeckDsp(dsp, toDeck);
-            }
+            resetActivePulsoTransitionDsp(dsp);
             dsp.setColorFilter(d, a);
             mixerStore.setChannelPatch(d, { colorFilter: a });
           }}
@@ -3511,7 +3596,7 @@ export function App(): ReactElement {
               manual,
               prevFader,
               nextFader: level,
-              hasTrack: Boolean(deckSt.track),
+              hasTrack: Boolean(deckSt.track) && !deckSt.loading && !deckSt.error,
               isPlaying: !decks[d].isPaused()
             });
             if (action === 'play') {

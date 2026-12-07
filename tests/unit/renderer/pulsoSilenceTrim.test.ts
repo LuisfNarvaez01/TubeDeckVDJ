@@ -4,6 +4,7 @@ import {
   computeCueInJumpSec,
   createSilenceTrimState,
   isSilenceTrimInhibited,
+  shouldRunPulsoSilenceTrim,
   stepSmartCueIn,
   stepSmartOutro
 } from '../../../src/renderer/dj/pulso/silenceTrim';
@@ -146,5 +147,40 @@ describe('Pulso silenceTrim (Smart Cue In & Smart Outro)', () => {
         inhibited: false
       }).shouldExitEarly
     ).toBe(true);
+  });
+
+  it('runs Pulso silence trim whenever pulsoEnabled is true even without Automix, unless requestsOnly', () => {
+    expect(
+      shouldRunPulsoSilenceTrim({
+        pulsoEnabled: true,
+        requestsOnly: false,
+        hasTrack: true,
+        isPlaying: true,
+        isTransitioning: false,
+        hasDsp: true
+      })
+    ).toBe(true);
+
+    expect(
+      shouldRunPulsoSilenceTrim({
+        pulsoEnabled: true,
+        requestsOnly: true,
+        hasTrack: true,
+        isPlaying: true,
+        isTransitioning: false,
+        hasDsp: true
+      })
+    ).toBe(false);
+
+    expect(
+      shouldRunPulsoSilenceTrim({
+        pulsoEnabled: false,
+        requestsOnly: false,
+        hasTrack: true,
+        isPlaying: true,
+        isTransitioning: false,
+        hasDsp: true
+      })
+    ).toBe(false);
   });
 });
