@@ -23,7 +23,7 @@
 - **Cuenta y licencia:** se entra con la cuenta de Lantify (usuario o correo y contraseña). La licencia es un JWS Ed25519. El plan `proyecta` es solo Proyecta; los demás planes son del POS.
 - **Usuario:** Luis, en Colombia. Todo texto visible va en **español de Colombia**, corto y claro.
 - **Publicación:** repo GitHub `LuisfNarvaez01/TubeDeckVDJ`, instalador `Proyecta-Setup-X.Y.Z.exe` con autoactualización (`electron-updater`).
-- **Versión actual:** **3.8.0** (7 dic 2026).
+- **Versión actual:** **3.9.0** (7 dic 2026).
 
 ## 3. Stack
 
@@ -134,7 +134,7 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
   - El tono ± (AudioWorklet) en el build instalado.
   - Cómo se ven la letra, las promos y las animaciones en Pantalla 2.
 - **Flyers con imagen en la nube:** hoy solo viaja la tarjeta. Necesita almacenamiento en la nube y el panel en Lantify POS.
-- **Tono y quitar voz:** hoy solo están en Ajustes; faltan controles en cada deck.
+- **Tono y quitar voz:** controles en cada deck y en Vista Sencilla desde 3.9.0; validar AudioWorklet en la cabina real.
 - **Animación de salida de la cola:** falta, porque choca con el arrastre para reordenar.
 - **Léxico de géneros del automix:** está escrito a mano, unos 350 artistas. Hay que ajustarlo con datos reales.
 
@@ -143,6 +143,15 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 ## 9. Bitácora (la más reciente arriba)
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-07 · Codex · Proyecta 3.9.0 · integración y cierre
+- Retomado el trabajo de Antigravity por instrucción de Luis, sin usar Claude Code: P1 ya estaba en `main`; completados e integrados P2 Mensajes (`470b1e2`), P4 Pulso (`cd11499`) y P3 Karaoke (`bfc8151`). Spec reevaluado por Codex y publicación autorizada por Luis.
+- Mensajes: archivo local SQLite v7, historial por fecha paginado, reconciliación de IDs provisionales 1:1, limpieza de turno inmediata al iniciar/cerrar, a medianoche y manualmente. Karaoke: ±30 s punta a punta, sincronizar primera línea, rebúsqueda, estados claros, cuatro estilos con zonas seguras y panel en Vista Sencilla.
+- Pulso: duración y disparo coordinados, salida pendiente hasta confirmación y protección de buffering, límites de recorte en todos los caminos, tandas cortas/normales, BPM mitad/doble con confianza real o confirmación manual. Las intervenciones manuales liberan efectos sin saltar la curva ni restaurar ajustes viejos al terminar.
+- Revisión cruzada cerrada con regresiones: respuestas antiguas de letras no pisan refresh/desfase manual; energía constante no inventa BPM; atajos no interfieren con diálogos; viñeta conectada al compositor y persistida. Iconos incluidos en el instalador, foco/teclado y movimiento respetado desde el arranque. Versión y lockfile actualizados a `3.9.0`.
+- Verificados `typecheck`, **91 archivos / 460 pruebas** y `build`. QA en Electron dev con video y letras sintéticos: DJ/Sencilla/Ajustes/Mensajes a 1366×768 y cuatro estilos en Pantalla 2 a 1920×1080; mismo canvas maestro y tres audios al alternar vistas. Capturas locales en `.impeccable/review/39-*.png`; no se agregan al repo.
+- **Probar en la cabina:** micrófono, cue/altavoces, tono y quitar voz del instalador, eco/mezclas en parlantes y proyector físico. La medición local ~60 cuadros/s no sustituye esa prueba.
+- **Pendiente para Lantify (heredado de la base 3.9):** copiar contrato `docs/integraciones/lantify-musica.md` y página `localRequestPage.ts` a `cloud/api-worker/src/musicPage.ts`; permitir `googleReview` opcional en `info`/`ready`. No se editó el repo de Lantify ni se añadió un protocolo nuevo para el historial de mensajes.
 
 ### 2026-12-07 · Codex · feat/p39-p4-pulso
 - Pulso coordina el disparo con la duración planeada, conserva el recorte de salida hasta confirmar transición e ignora el VU detenido por buffering; seek y desactivación reinician el detector.

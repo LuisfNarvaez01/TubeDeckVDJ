@@ -1,9 +1,9 @@
-# AI Context — Proyecta (antes TubeDeck VDJ) (`v3.8.0`)
+# AI Context — Proyecta (antes TubeDeck VDJ) (`v3.9.0`)
 
 Documento de referencia técnica rápida para darle contexto inmediato del proyecto a cualquier asistente de IA.
 
 ## 1. Resumen del Proyecto
-- **Nombre / Paquete:** `Proyecta` desde v3.1 (antes `TubeDeck VDJ`). Paquete `tubedeck-vdj`, versión `3.1.2`, `appId` `com.tubedeck.vdj` — NO cambiar paquete ni appId (la actualización automática depende de ellos). La carpeta de datos sigue siendo `%APPDATA%/TubeDeck VDJ` (`LEGACY_DATA_FOLDER` en `src/main/index.ts`). Instalador: `Proyecta-Setup-<versión>.exe`.
+- **Nombre / Paquete:** `Proyecta` desde v3.1 (antes `TubeDeck VDJ`). Paquete `tubedeck-vdj`, versión `3.9.0`, `appId` `com.tubedeck.vdj` — NO cambiar paquete ni appId (la actualización automática depende de ellos). La carpeta de datos sigue siendo `%APPDATA%/TubeDeck VDJ` (`LEGACY_DATA_FOLDER` en `src/main/index.ts`). Instalador: `Proyecta-Setup-<versión>.exe`.
 - **Objetivo:** Cabina DJ/VDJ de doble pantalla para Windows que mezcla videos de YouTube en streaming en memoria (**sin descargar archivos multimedia al disco** durante la reproducción normal), permite intercalar archivos o carpetas locales, renderiza video compuesto a 60 fps en Pantalla 2 con transiciones WebGL2 y marcos configurables, y ofrece descarga opcional por lotes de sesiones del historial.
 - **Repositorio / Auto-Actualizaciones:** `https://github.com/LuisfNarvaez01/TubeDeckVDJ.git` (`electron-updater` vía GitHub Releases + workflow `.github/workflows/release.yml` activado al hacer push de tags `v*`).
 
@@ -12,7 +12,7 @@ Documento de referencia técnica rápida para darle contexto inmediato del proye
 - **Frontend:** React `19.3.1`, TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`), Zustand `5.1.0`, `lucide-react` (`1.76.0`).
 - **Audio y Video:** Web Audio API (`AudioDspEngine`, `AudioOutputRouter`), reproducción dual HTMLMediaElement (`DualDeckMediaSync`), WebGL2 / GLSL (`WebGLVideoCompositor` + `transitions.glsl.ts` + `effects.glsl.ts`), Canvas 2D (`OverlayCompositor`), WebRTC loopback (`outputRtcBridge`).
 - **Proceso Main / Persistencia:** `youtubei.js` `18.3.0`, binario `yt-dlp.exe` en `resources/bin/` (empaquetado en `extraResources` → `bin/`), `sql.js` `1.17.0` (SQLite WASM sin compilación nativa C++, `sql-wasm.wasm` en `extraResources`), `zod` `4.6.7`.
-- **Testing:** Vitest `5.1.1` (28 archivos, 60 tests unitarios/componentes) y Playwright `1.65.1` (`tests/e2e/appFlow.spec.ts` para binario compilado y ejecutable empaquetado).
+- **Testing:** Vitest `5.1.1` (91 archivos, 460 pruebas unitarias/componentes al cierre 3.9.0) y Playwright `1.65.1` (`tests/e2e/appFlow.spec.ts` y `polish.spec.ts` para la cabina y continuidad de vistas; cuenta de prueba vía IPC, sin credenciales).
 
 ## 3. Arquitectura y Mapa de Archivos (`src/`)
 
@@ -61,7 +61,11 @@ Documento de referencia técnica rápida para darle contexto inmediato del proye
   - `motionLevel` (completo/suave/apagado) en `renderer/motion/*`.
   - Requisitos del sistema en `docs/requisitos-del-sistema.md`.
   - Todos los campos nuevos del contrato son opcionales.
-- **3.9.0 (en `main`, pendiente de OK para publicar · diseño en `docs/superpowers/specs/2026-12-07-proyecta-3-9-design.md`)**:
+- **3.9.0 (7 dic 2026 · publicación autorizada por Luis · diseño en `docs/superpowers/specs/2026-12-07-proyecta-3-9-design.md` y pulido en `docs/superpowers/specs/2026-12-07-proyecta-3-9-polish-design.md`)**:
+  - **Pulido final:** diseño cian/magenta restaurado, iconos incluidos en el instalador, drawers bajo la barra nativa con foco/teclado y viñeta neutra opcional en Pantalla 2. Movimiento respetado desde el arranque (`completo/suave/apagado` y preferencia del sistema).
+  - **Mensajes:** SQLite v7 (`ChatHistoryService`), archivo por fecha con paginación, reconciliación de mensajes provisionales 1:1 y limpieza del chat activo al iniciar/cerrar, a medianoche o manualmente. Sin cambios al protocolo de chat de Lantify.
+  - **Karaoke:** desfase ±30 s, alinear primera línea, rebúsqueda LRCLIB sin carreras de caché/desfase, cuatro estilos con zonas reservadas para QR/OSD/promos y controles completos en Vista Sencilla. Vídeos con letra incorporada se ocultan automáticamente con opción de mostrarla de todos modos.
+  - **Pulso refinado:** mezcla planificada antes del disparo, preferencias de recorte/mezcla/tandas 1–2 o 2–4, salida pendiente hasta confirmación y protección ante buffering; snapshot DSP con prioridad manual sin saltar la curva del crossfader. BPM mitad/doble y confianza real o confirmación manual; BPM antiguo sin evidencia usa fundido seguro. Ajustes e historial VirtualDJ reunidos en Modo Pulso.
   - **Califica en Google (`shared/googleReview.ts`, `GoogleReviewSettings.tsx`, `localRequestPage.ts`):** modal `#grev` en el celular cuando el pedido pasa a `queued`/`playing` (retardo 1,5 s, no se cruza con `#promo`, cooldown `30d`/`180d` bajo `venueKey`, solo `textContent`/`setAttribute`, validación HTTPS estricta de dominios Google). Prioridad `ecosystem > local` persistida en `StoredCloud` (`CloudMusicConnector`) para funcionar offline en LAN.
   - **Dos vistas + Paridad VirtualDJ (`SimpleBoothView.tsx`, `DeckPanel.tsx`, `JogWheel.tsx`, `MixerCenter.tsx`, `CueLoopTempoController.ts`):** selector rápido `Vista: DJ | Sencilla` (`proyecta.viewMode`) que oculta controles DJ sin desmontar `<audio>` ni `<canvas ref={masterCanvasRef}>` (Pantalla 2 sigue a 60 fps). En Vista DJ: tono real `-4..+4` vía AudioWorklet (`karaokeAudio.setDeckPitch`) + `Sin voz` en el deck, Loop `÷2`/`×2`/`Reloop`, `Quantize (Q)` con `BeatPhase`, `Slip Mode` con reloj fantasma, renombrar Hot Cues, modo plato `VINYL | CDJ` y `F.START` manual opcional.
   - **Modo DJ autónomo «Pulso» (`renderer/dj/pulso/*`, `PulsoControl.tsx`, `usePulsoStore.ts`, `automixInsights.ts`):** apagado por defecto (= paridad 3.8). Smart Cue In (`cue_in_sec`, migración SQLite v6) y Smart Outro en vivo vía `readVuLevel` con inhibición en karaoke/manual/Hot Cue 1/EQ-filtro no neutro; planificador y curvas frame-a-frame sin `setState` (`eq-swap`, `filter-sweep`, `echo-cut`, `smooth-fade`) con reset DSP garantizado; curva de energía horaria (`Auto/Suave/Fiesta/Remate`); tandas de 2–4 temas por género y transiciones `A → B` aprendidas.
