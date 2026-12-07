@@ -3,13 +3,20 @@ import { genreOf, isNeighbour } from '../automix/genreOf';
 import { isKaraokeTrack } from './silenceTrim';
 
 export type PulsoTransitionStrategy = 'eq-swap' | 'filter-sweep' | 'echo-cut' | 'smooth-fade';
+export type PulsoTransitionPlanMode = 'smart' | 'smooth';
 
 export interface PulsoDeckPlanInput {
   title?: string;
   channel?: string;
   artists?: string[];
   bpm: number | null;
+  bpmConfidence?: number | null;
   musicalKey?: string | null;
+}
+
+export interface PulsoTransitionPlanOptions {
+  isKaraoke?: boolean;
+  transitionMode?: PulsoTransitionPlanMode;
 }
 
 export interface PulsoTransitionPlan {
@@ -17,13 +24,45 @@ export interface PulsoTransitionPlan {
   durationSec: number;
   label: string;
   reason: string;
+  operatorNote?: string | null;
+}
+
+const MIN_BPM_CONFIDENCE = 0.3;
+
+/** Compares incoming BPM across 1x, 2x, and 0.5x so half/double-time tracks match cleanly (e.g. 70 vs 140). */
+export function normalizedBpmDiffRatio(outgoingBpm: number, incomingBpm: number): number {
+  if (!Number.isFinite(outgoingBpm) || !Number.isFinite(incomingBpm) || outgoingBpm <= 0 || incomingBpm <= 0) {
+    return Infinity;
+  }
+  const candidates = [incomingBpm, incomingBpm * 2, incomingBpm / 2];
+  let best = Infinity;
+  for (const candidate of candidates) {
+    const ratio = Math.abs(candidate - outgoingBpm) / outgoingBpm;
+    if (ratio < best) best = ratio;
+  }
+  return best;
+}
+
+function hasReliableBpm(input: PulsoDeckPlanInput): boolean {
+  if (typeof input.bpm !== 'number' || !Number.isFinite(input.bpm) || input.bpm <= 0) {
+    return false;
+  }
+  if (input.bpmConfidence !== undefined) {
+    return typeof input.bpmConfidence === 'number' && Number.isFinite(input.bpmConfidence) && input.bpmConfidence >= MIN_BPM_CONFIDENCE;
+  }
+  return true;
 }
 
 export function planPulsoTransition(
   outgoing: PulsoDeckPlanInput,
   incoming: PulsoDeckPlanInput,
-  isKaraoke = false
+  isKaraokeOrOptions: boolean | PulsoTransitionPlanOptions = false
 ): PulsoTransitionPlan {
+  const opts: PulsoTransitionPlanOptions =
+    typeof isKaraokeOrOptions === 'boolean' ? { isKaraoke: isKaraokeOrOptions } : isKaraokeOrOptions;
+  const isKaraoke = Boolean(opts.isKaraoke);
+  const transitionMode: PulsoTransitionPlanMode = opts.transitionMode ?? 'smart';
+
   const karaoke =
     isKaraoke ||
     isKaraokeTrack(outgoing.title, outgoing.channel) ||
@@ -43,24 +82,47 @@ export function planPulsoTransition(
     outGenre
   );
 
-  if (
-    karaoke ||
-    outGenre === 'balada' ||
-    inGenre === 'balada' ||
-    !outgoing.bpm ||
-    !incoming.bpm ||
-    outgoing.bpm <= 0 ||
-    incoming.bpm <= 0
-  ) {
+  if (karaoke) {
     return {
       strategy: 'smooth-fade',
       durationSec: 5,
       label: 'Fundido Suave',
-      reason: karaoke ? 'karaoke' : outGenre === 'balada' || inGenre === 'balada' ? 'balada' : 'sin-bpm'
+      reason: 'karaoke',
+      operatorNote: null
     };
   }
 
-  const bpmDiffRatio = Math.abs(incoming.bpm - outgoing.bpm) / outgoing.bpm;
+  if (outGenre === 'balada' || inGenre === 'balada') {
+    return {
+      strategy: 'smooth-fade',
+      durationSec: 5,
+      label: 'Fundido Suave',
+      reason: 'balada',
+      operatorNote: null
+    };
+  }
+
+  if (transitionMode === 'smooth') {
+    return {
+      strategy: 'smooth-fade',
+      durationSec: 5,
+      label: 'Fundido Suave',
+      reason: 'modo-suave',
+      operatorNote: null
+    };
+  }
+
+  if (!hasReliableBpm(outgoing) || !hasReliableBpm(incoming)) {
+    return {
+      strategy: 'smooth-fade',
+      durationSec: 5,
+      label: 'Fundido Suave',
+      reason: 'sin-bpm',
+      operatorNote: 'Fundido sin BPM'
+    };
+  }
+
+  const bpmDiffRatio = normalizedBpmDiffRatio(outgoing.bpm!, incoming.bpm!);
   const sameOrNeighbour = outGenre === inGenre || isNeighbour(outGenre, inGenre);
 
   if (!sameOrNeighbour || bpmDiffRatio > 0.12) {
@@ -68,7 +130,8 @@ export function planPulsoTransition(
       strategy: 'echo-cut',
       durationSec: 3.5,
       label: 'Eco y Corte',
-      reason: !sameOrNeighbour ? 'genero-lejano' : 'bpm-lejano'
+      reason: !sameOrNeighbour ? 'genero-lejano' : 'bpm-lejano',
+      operatorNote: null
     };
   }
 
@@ -77,7 +140,8 @@ export function planPulsoTransition(
       strategy: 'filter-sweep',
       durationSec: 6,
       label: 'Barrido Filtro',
-      reason: 'bpm-medio'
+      reason: 'bpm-medio',
+      operatorNote: null
     };
   }
 
@@ -92,6 +156,7 @@ export function planPulsoTransition(
     strategy: 'eq-swap',
     durationSec,
     label: 'EQ Swap',
-    reason: harmonic ?? 'bpm-cercano'
+    reason: harmonic ?? 'bpm-cercano',
+    operatorNote: null
   };
 }

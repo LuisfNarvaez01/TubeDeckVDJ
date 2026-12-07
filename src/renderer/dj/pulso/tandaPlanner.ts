@@ -5,6 +5,13 @@ import { energyFitScore, GENRE_ENERGY, type EnergyProfile } from './energyCurve'
 export const TANDA_MIN = 2;
 export const TANDA_MAX = 4;
 
+export type TandaSize = 'short' | 'standard';
+
+export const TANDA_BOUNDS: Record<TandaSize, { min: number; max: number }> = {
+  short: { min: 1, max: 2 },
+  standard: { min: 2, max: 4 }
+};
+
 export interface TandaStatus {
   genre: Genre;
   playedInTanda: number;
@@ -14,8 +21,14 @@ export interface TandaStatus {
 
 const ALL_GENRES = (Object.keys(GENRE_ENERGY) as Genre[]).filter((g) => g !== 'otros');
 
-export function drawTandaTarget(random: () => number = Math.random): number {
-  return TANDA_MIN + Math.floor(Math.min(0.9999, Math.max(0, random())) * (TANDA_MAX - TANDA_MIN + 1));
+export function drawTandaTarget(
+  randomOrSize: (() => number) | TandaSize = Math.random,
+  sizeArg: TandaSize = 'standard'
+): number {
+  const random = typeof randomOrSize === 'function' ? randomOrSize : Math.random;
+  const size = typeof randomOrSize === 'string' ? randomOrSize : sizeArg;
+  const { min, max } = TANDA_BOUNDS[size];
+  return min + Math.floor(Math.min(0.9999, Math.max(0, random())) * (max - min + 1));
 }
 
 /**
@@ -61,10 +74,12 @@ export function buildTandaStatus(
   tandaTarget: number,
   profile: EnergyProfile,
   hourOfDay: number,
-  nextGenreHint?: Genre | null
+  nextGenreHint?: Genre | null,
+  tandaSize: TandaSize = 'standard'
 ): TandaStatus {
   const run = currentRun(recent);
-  const target = Math.max(TANDA_MIN, Math.min(TANDA_MAX, tandaTarget));
+  const { min, max } = TANDA_BOUNDS[tandaSize];
+  const target = Math.max(min, Math.min(max, tandaTarget));
   return {
     genre: run.genre,
     playedInTanda: run.length,

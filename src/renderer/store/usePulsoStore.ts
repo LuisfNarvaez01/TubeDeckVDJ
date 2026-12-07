@@ -1,50 +1,106 @@
 import { create } from 'zustand';
 import type { EnergyProfile } from '../dj/pulso/energyCurve';
-import type { TandaStatus } from '../dj/pulso/tandaPlanner';
+import type { TandaSize, TandaStatus } from '../dj/pulso/tandaPlanner';
 
 const PULSO_SETTING_KEY = 'pulso.config';
+
+export type PulsoMaxCueInSec = 8 | 12 | 18;
+export type PulsoTransitionMode = 'smart' | 'smooth';
+export type PulsoTandaSize = TandaSize;
 
 interface PersistedPulsoConfig {
   enabled: boolean;
   energyProfile: EnergyProfile;
+  smartCueInEnabled: boolean;
+  maxCueInSec: PulsoMaxCueInSec;
+  smartOutroEnabled: boolean;
+  transitionMode: PulsoTransitionMode;
+  tandaSize: PulsoTandaSize;
 }
 
 const VALID_PROFILES: EnergyProfile[] = ['auto', 'warmup', 'peak', 'closing'];
+const VALID_MAX_CUE_IN: PulsoMaxCueInSec[] = [8, 12, 18];
 
 function sanitizeConfig(raw: unknown): PersistedPulsoConfig {
   if (!raw || typeof raw !== 'object') {
-    return { enabled: false, energyProfile: 'auto' };
+    return {
+      enabled: false,
+      energyProfile: 'auto',
+      smartCueInEnabled: true,
+      maxCueInSec: 18,
+      smartOutroEnabled: true,
+      transitionMode: 'smart',
+      tandaSize: 'standard'
+    };
   }
   const obj = raw as Record<string, unknown>;
   const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : false;
-  const profile = VALID_PROFILES.includes(obj.energyProfile as EnergyProfile)
+  const energyProfile = VALID_PROFILES.includes(obj.energyProfile as EnergyProfile)
     ? (obj.energyProfile as EnergyProfile)
     : 'auto';
-  return { enabled, energyProfile: profile };
+  const smartCueInEnabled = typeof obj.smartCueInEnabled === 'boolean' ? obj.smartCueInEnabled : true;
+  const maxCueInSec = VALID_MAX_CUE_IN.includes(obj.maxCueInSec as PulsoMaxCueInSec)
+    ? (obj.maxCueInSec as PulsoMaxCueInSec)
+    : 18;
+  const smartOutroEnabled = typeof obj.smartOutroEnabled === 'boolean' ? obj.smartOutroEnabled : true;
+  const transitionMode: PulsoTransitionMode = obj.transitionMode === 'smooth' ? 'smooth' : 'smart';
+  const tandaSize: PulsoTandaSize = obj.tandaSize === 'short' ? 'short' : 'standard';
+  return {
+    enabled,
+    energyProfile,
+    smartCueInEnabled,
+    maxCueInSec,
+    smartOutroEnabled,
+    transitionMode,
+    tandaSize
+  };
 }
 
-interface PulsoStore {
-  enabled: boolean;
-  energyProfile: EnergyProfile;
+interface PulsoStore extends PersistedPulsoConfig {
   tandaStatus: TandaStatus | null;
   lastTransitionLabel: string | null;
+  operatorNote: string | null;
   loaded: boolean;
   load: () => Promise<void>;
   setEnabled: (enabled: boolean) => void;
   setEnergyProfile: (profile: EnergyProfile) => void;
+  setSmartCueInEnabled: (enabled: boolean) => void;
+  setMaxCueInSec: (sec: PulsoMaxCueInSec) => void;
+  setSmartOutroEnabled: (enabled: boolean) => void;
+  setTransitionMode: (mode: PulsoTransitionMode) => void;
+  setTandaSize: (size: PulsoTandaSize) => void;
   setTandaStatus: (tanda: TandaStatus | null) => void;
   setLastTransitionLabel: (label: string | null) => void;
+  setOperatorNote: (note: string | null) => void;
 }
 
-function persistPulso(enabled: boolean, energyProfile: EnergyProfile): void {
-  void window.tubedeckAPI?.setSetting?.(PULSO_SETTING_KEY, { enabled, energyProfile });
+function pickPersisted(state: PersistedPulsoConfig): PersistedPulsoConfig {
+  return {
+    enabled: state.enabled,
+    energyProfile: state.energyProfile,
+    smartCueInEnabled: state.smartCueInEnabled,
+    maxCueInSec: state.maxCueInSec,
+    smartOutroEnabled: state.smartOutroEnabled,
+    transitionMode: state.transitionMode,
+    tandaSize: state.tandaSize
+  };
+}
+
+function persistPulso(state: PersistedPulsoConfig): void {
+  void window.tubedeckAPI?.setSetting?.(PULSO_SETTING_KEY, pickPersisted(state));
 }
 
 export const usePulsoStore = create<PulsoStore>((set, get) => ({
   enabled: false,
   energyProfile: 'auto',
+  smartCueInEnabled: true,
+  maxCueInSec: 18,
+  smartOutroEnabled: true,
+  transitionMode: 'smart',
+  tandaSize: 'standard',
   tandaStatus: null,
   lastTransitionLabel: null,
+  operatorNote: null,
   loaded: false,
   load: async () => {
     const res = await window.tubedeckAPI?.getSetting?.<unknown>(PULSO_SETTING_KEY, {});
@@ -52,14 +108,32 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
     set({ ...cfg, loaded: true });
   },
   setEnabled: (enabled) => {
-    const { energyProfile } = get();
-    set({ enabled });
-    persistPulso(enabled, energyProfile);
+    set({ enabled, ...(enabled ? {} : { operatorNote: null, lastTransitionLabel: null }) });
+    persistPulso(get());
   },
   setEnergyProfile: (energyProfile) => {
-    const { enabled } = get();
     set({ energyProfile });
-    persistPulso(enabled, energyProfile);
+    persistPulso(get());
+  },
+  setSmartCueInEnabled: (smartCueInEnabled) => {
+    set({ smartCueInEnabled });
+    persistPulso(get());
+  },
+  setMaxCueInSec: (maxCueInSec) => {
+    set({ maxCueInSec });
+    persistPulso(get());
+  },
+  setSmartOutroEnabled: (smartOutroEnabled) => {
+    set({ smartOutroEnabled });
+    persistPulso(get());
+  },
+  setTransitionMode: (transitionMode) => {
+    set({ transitionMode });
+    persistPulso(get());
+  },
+  setTandaSize: (tandaSize) => {
+    set({ tandaSize });
+    persistPulso(get());
   },
   setTandaStatus: (tandaStatus) => {
     const cur = get().tandaStatus;
@@ -76,5 +150,12 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
     if (!cur && !tandaStatus) return;
     set({ tandaStatus });
   },
-  setLastTransitionLabel: (lastTransitionLabel) => set({ lastTransitionLabel })
+  setLastTransitionLabel: (lastTransitionLabel) => {
+    if (get().lastTransitionLabel === lastTransitionLabel) return;
+    set({ lastTransitionLabel });
+  },
+  setOperatorNote: (operatorNote) => {
+    if (get().operatorNote === operatorNote) return;
+    set({ operatorNote });
+  }
 }));

@@ -144,6 +144,11 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
 
+### 2026-12-07 · Codex · feat/p39-p4-pulso
+- Pulso coordina el disparo con la duración planeada, conserva el recorte de salida hasta confirmar transición e ignora el VU detenido por buffering; seek y desactivación reinician el detector.
+- Se restauran los ajustes originales de EQ, filtro y eco al completar o cancelar; los cambios manuales liberan Pulso. BPM mitad/doble, fundido por falta de BPM/confianza y cola de eco gradual.
+- Nueva sección Ajustes › Modo Pulso con cinco preferencias persistentes e historial VirtualDJ; tandas cortas desde la próxima tanda y prioridad QR conservada. Verificados typecheck, 414 pruebas y build; captura pendiente de integración para reutilizar la instancia Electron del orquestador. Probar en la cabina: eco audible, buffering real y restauración de DSP con hardware.
+
 ### 2026-12-07 · Antigravity · Proyecta 3.9.0 en main (sin publicar)
 - Spec aprobado por Claude Opus 5.5 (`docs/superpowers/specs/2026-12-07-proyecta-3-9-design.md`) e implementado en 5 worktrees paralelos (`A`, `B1`, `B2`, `C`, `D`) + revisión final con 3 revisores y corrección de los 15 hallazgos (`e11a9d3`). Pruebas actuales en verde: **81 archivos / 400 pruebas**, `typecheck` y `build` OK.
 - **Bloque A (Reseña Google):** `src/shared/googleReview.ts`, `GoogleReviewSettings.tsx`, `SongRequestsService.ts`, `CloudMusicConnector.ts`, `GuestGateway.ts`, `localRequestPage.ts` (modal `#grev`, cooldown `30d`/`180d`, marcadores intocables intactos) y `docs/integraciones/lantify-musica.md`.

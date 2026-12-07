@@ -2,6 +2,7 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import { MotionLevelSetting } from './MotionLevelSetting';
 import { SystemRequirementsSummary } from './SystemRequirementsSummary';
 import {
+  Activity,
   RefreshCw,
   Download,
   Monitor,
@@ -26,6 +27,7 @@ import { GoogleReviewSettings } from './GoogleReviewSettings';
 import { PromosSettings } from './PromosSettings';
 import { KaraokeSettings } from './KaraokeSettings';
 import { AccountCard, BoothCard, VenueBrandCard } from './SettingsAccount';
+import { PulsoSettings } from './PulsoSettings';
 import { VdjHistorySettings } from './VdjHistorySettings';
 
 interface SettingsTabProps {
@@ -56,11 +58,12 @@ const MIDI_CONTROLS: Array<{ key: string; label: string; mode: MidiLearnMode }> 
   { key: 'video.autoTransition', label: 'Transición Auto Video', mode: 'trigger' }
 ];
 
-type SectionId = 'cuenta' | 'cabina' | 'karaoke' | 'audio' | 'video' | 'youtube' | 'midi' | 'acerca';
+type SectionId = 'pulso' | 'cuenta' | 'cabina' | 'karaoke' | 'audio' | 'video' | 'youtube' | 'midi' | 'acerca';
 
 const SECTIONS: Array<{ id: SectionId; label: string; hint: string; icon: LucideIcon }> = [
   { id: 'cuenta', label: 'Cuenta', hint: 'Tu cuenta de Lantify y este computador.', icon: UserRound },
   { id: 'cabina', label: 'Cabina y pedidos', hint: 'Pedidos de canciones, la caja y lo que se ve en Pantalla 2.', icon: Music2 },
+  { id: 'pulso', label: 'Modo Pulso', hint: 'Mezclas automáticas, recortes y tandas de canciones.', icon: Activity },
   { id: 'karaoke', label: 'Karaoke', hint: 'Letra, turnos, puntaje, reacciones, tono y quitar voz. Cada función tiene su interruptor.', icon: Mic },
   { id: 'audio', label: 'Audio', hint: 'Parlantes y audífonos.', icon: Volume2 },
   { id: 'video', label: 'Video y pantallas', hint: 'Resolución, calidad de YouTube y monitores.', icon: Monitor },
@@ -156,8 +159,11 @@ export function SettingsTab({
             <SongRequestsCard />
             <VenueBrandCard />
             <GoogleReviewSettings />
-            <VdjHistorySettings />
           </Stack>
+        ) : null}
+
+        {section === 'pulso' ? (
+          <Stack><PulsoSettings /><VdjHistorySettings /></Stack>
         ) : null}
 
         {section === 'karaoke' ? (
