@@ -296,6 +296,7 @@ app.whenReady().then(async () => {
     }
   });
   const songRequests = createSongRequestsModule({
+    db,
     karaoke: karaoke.service,
     // Node's fetch from the main process: the renderer's CSP stays closed to the internet.
     http: async (url, init) => {
