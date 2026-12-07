@@ -619,9 +619,29 @@ export interface KaraokeReactionEvent {
   at: number;
 }
 
+export const KARAOKE_MAX_OFFSET_MS = 30_000;
+
+export type KaraokeLyricsStatus = 'synced' | 'plain-only' | 'not-found';
+
 export interface KaraokeLyricsResult {
   found: boolean;
   /** LRC text with timestamps. */
   synced: string | null;
   offsetMs: number;
+  status?: KaraokeLyricsStatus;
+  plainText?: string | null;
+}
+
+export type KaraokeLyricMode = 'clasico' | 'cine' | 'escenario' | 'compacto';
+export type KaraokeLyricSize = 'sm' | 'md' | 'lg';
+export type KaraokeLyricPosition = 'bottom' | 'center' | 'top';
+export type KaraokeLyricBackdrop = 'soft' | 'solid' | 'outline';
+export type KaraokeLyricAccent = 'white' | 'gold' | 'cyan';
+
+export interface KaraokeLyricStyle {
+  mode: KaraokeLyricMode;
+  size: KaraokeLyricSize;
+  position: KaraokeLyricPosition;
+  backdrop: KaraokeLyricBackdrop;
+  accent: KaraokeLyricAccent;
 }

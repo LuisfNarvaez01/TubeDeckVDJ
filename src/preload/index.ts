@@ -157,7 +157,13 @@ export interface TubeDeckAPI {
   setKaraokeFlags: (patch: Partial<KaraokeFlags>) => Promise<Result<KaraokeSnapshot>>;
   karaokeAction: (action: Record<string, unknown>) => Promise<Result<KaraokeSnapshot>>;
   setKaraokeMic: (v: { deviceId?: string; noMic?: boolean }) => Promise<Result<KaraokeSnapshot>>;
-  getKaraokeLyrics: (q: { videoId: string; title: string; artist: string; durationSec: number }) => Promise<Result<KaraokeLyricsResult>>;
+  getKaraokeLyrics: (q: {
+    videoId: string;
+    title: string;
+    artist: string;
+    durationSec: number;
+    forceRefresh?: boolean;
+  }) => Promise<Result<KaraokeLyricsResult>>;
   setKaraokeLyricsOffset: (videoId: string, offsetMs: number) => Promise<Result<number>>;
   /** Song on air (an accepted singer's turn starts when it is theirs). */
   karaokeOnAir: (videoId: string | null) => void;

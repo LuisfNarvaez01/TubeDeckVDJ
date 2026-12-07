@@ -3,11 +3,12 @@
  * offset the DJ sets. Misses are cached for a week so a song without lyrics is not asked
  * for again on every play.
  */
-import type { KaraokeLyricsResult } from '../../../shared/types';
+import { KARAOKE_MAX_OFFSET_MS, type KaraokeLyricsResult } from '../../../shared/types';
 
 export const LRCLIB_BASE = 'https://lrclib.net/api';
 const MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_OFFSET_MS = 5000;
+const DURATION_TOLERANCE_SEC = 25;
+export const MAX_OFFSET_MS = KARAOKE_MAX_OFFSET_MS;
 
 export interface LyricsDb {
   queryOne<T extends Record<string, unknown>>(sql: string, params?: unknown[]): T | null;
@@ -21,18 +22,101 @@ export interface LyricsQuery {
   artist: string;
   album?: string;
   durationSec: number;
+  forceRefresh?: boolean;
 }
 
-/** "Artista - Canción (Official Video)" → { artist, track } with the usual YouTube noise removed. */
-export function guessArtistTrack(title: string, channel: string): { artist: string; track: string } {
-  const clean = title
-    .replace(/[([{][^)\]}]*(official|video|audio|lyrics?|letra|karaoke|hd|4k|remaster|live|visualizer|clip)[^)\]}]*[)\]}]/gi, '')
+const VERSION_SIGNAL_RE = /\b(en\s+vivo|live|ac[uú]stic[oa]?|remix|unplugged)\b/i;
+const BRACKET_NOISE_RE = /[([{]([^)\]}]*(?:official|oficial|video|audio|lyrics?|letra|karaoke|hd|4k|8k|1080p|remaster(?:ed)?|visualizer|clip|m\/v|mv|ft\.?|feat\.?|featuring|canta\s+conmigo|con\s+letra)[^)\]}]*)[)\]}]/gi;
+const INLINE_FEAT_RE = /\s+(?:ft\.?|feat\.?|featuring)\s+[^([\]]+/gi;
+
+function stripNoise(s: string): string {
+  return s
+    .replace(BRACKET_NOISE_RE, (full, inner: string) => (VERSION_SIGNAL_RE.test(inner) ? full : ''))
+    .replace(INLINE_FEAT_RE, '')
+    .replace(/\s*\|\s*(?:official|oficial|video|audio|lyrics?|letra|hd|4k).*$/gi, '')
+    .replace(/\s+(?:official\s*(?:music\s*)?(?:video|audio)|video\s*oficial|audio\s*oficial)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
-  const parts = clean.split(/\s[-–—]\s/);
-  const fromChannel = channel.replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim();
-  if (parts.length >= 2) return { artist: parts[0].trim(), track: parts.slice(1).join(' - ').trim() };
+}
+
+/** "Artista - Canción (Official Video)" → { artist, track } with upload noise removed, keeping version tags. */
+export function guessArtistTrack(title: string, channel: string): { artist: string; track: string } {
+  const parts = title.split(/\s[-–—]\s/);
+  const clean = stripNoise(title);
+  const fromChannel = channel
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/VEVO$/i, '')
+    .replace(/\s+(?:Official|Oficial)$/i, '')
+    .trim();
+  if (parts.length >= 2) {
+    return {
+      artist: stripNoise(parts[0]),
+      track: stripNoise(parts.slice(1).join(' - '))
+    };
+  }
   return { artist: fromChannel, track: clean };
+}
+
+function normText(s: unknown): string {
+  if (typeof s !== 'string') return '';
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function nonEmptyStr(v: unknown): string | null {
+  return typeof v === 'string' && v.trim().length > 0 ? v : null;
+}
+
+interface LrcLibHit {
+  syncedLyrics?: unknown;
+  plainLyrics?: unknown;
+  trackName?: unknown;
+  artistName?: unknown;
+  duration?: unknown;
+}
+
+function versionTags(s: string): { live: boolean; acoustic: boolean; remix: boolean } {
+  const n = normText(s);
+  return {
+    live: /\b(en vivo|live|unplugged)\b/.test(n),
+    acoustic: /\b(acoustic|acustico|acustica)\b/.test(n),
+    remix: /\bremix\b/.test(n)
+  };
+}
+
+function scoreHit(hit: LrcLibHit, artist: string, track: string, durationSec: number): number {
+  const nArtist = normText(artist);
+  const nTrack = normText(track);
+  const hArtist = normText(hit.artistName);
+  const hTrack = normText(hit.trackName);
+
+  let score = 0;
+  if (hArtist && nArtist) {
+    if (hArtist === nArtist) score += 100;
+    else if (hArtist.includes(nArtist) || nArtist.includes(hArtist)) score += 40;
+  }
+  if (hTrack && nTrack) {
+    if (hTrack === nTrack) score += 100;
+    else if (hTrack.includes(nTrack) || nTrack.includes(hTrack)) score += 40;
+  }
+
+  if (hTrack) {
+    const qTags = versionTags(track);
+    const hTags = versionTags(hTrack);
+    for (const k of ['live', 'acoustic', 'remix'] as const) {
+      if (qTags[k] && hTags[k]) score += 30;
+      else if (qTags[k] !== hTags[k]) score -= 15;
+    }
+  }
+
+  const dur = Number(hit.duration);
+  const durDiff = durationSec > 0 && Number.isFinite(dur) && dur > 0 ? Math.abs(dur - durationSec) : DURATION_TOLERANCE_SEC;
+  return score - durDiff;
 }
 
 export class LyricsService {
@@ -53,33 +137,58 @@ export class LyricsService {
          synced TEXT,
          found INTEGER NOT NULL DEFAULT 0,
          offset_ms INTEGER NOT NULL DEFAULT 0,
-         fetched_at INTEGER NOT NULL DEFAULT 0
+         fetched_at INTEGER NOT NULL DEFAULT 0,
+         plain_text TEXT
        )`
     );
+    try {
+      this.db.queryOne('SELECT plain_text FROM karaoke_lyrics LIMIT 1');
+    } catch {
+      try {
+        this.db.run('ALTER TABLE karaoke_lyrics ADD COLUMN plain_text TEXT');
+      } catch {
+        // column already exists
+      }
+    }
     this.ready = true;
   }
 
   async get(q: LyricsQuery): Promise<KaraokeLyricsResult> {
     this.ensure();
-    const row = this.db.queryOne<{ synced: string | null; found: number; offset_ms: number; fetched_at: number }>(
-      'SELECT synced, found, offset_ms, fetched_at FROM karaoke_lyrics WHERE video_id = ?',
-      [q.videoId]
-    );
-    if (row && (row.found === 1 || this.now() - row.fetched_at < MISS_TTL_MS)) {
-      return { found: row.found === 1, synced: row.synced, offsetMs: row.offset_ms };
+    const row = this.db.queryOne<{
+      synced: string | null;
+      found: number;
+      offset_ms: number;
+      fetched_at: number;
+      plain_text?: string | null;
+    }>('SELECT synced, found, offset_ms, fetched_at, plain_text FROM karaoke_lyrics WHERE video_id = ?', [q.videoId]);
+
+    if (!q.forceRefresh && row) {
+      const plain = row.plain_text ?? null;
+      if (row.found === 1 && row.synced) {
+        return { found: true, synced: row.synced, offsetMs: row.offset_ms, status: 'synced', plainText: plain };
+      }
+      if (this.now() - row.fetched_at < MISS_TTL_MS) {
+        if (plain) {
+          return { found: false, synced: null, offsetMs: row.offset_ms, status: 'plain-only', plainText: plain };
+        }
+        return { found: false, synced: null, offsetMs: row.offset_ms, status: 'not-found', plainText: null };
+      }
     }
-    const pending = this.inflight.get(q.videoId) ?? this.fetchAndStore(q, row?.offset_ms ?? 0);
-    this.inflight.set(q.videoId, pending);
+
+    const key = q.forceRefresh ? `force:${q.videoId}` : q.videoId;
+    const pending = this.inflight.get(key) ?? this.fetchAndStore(q, row?.offset_ms ?? 0);
+    this.inflight.set(key, pending);
     try {
       return await pending;
     } finally {
-      this.inflight.delete(q.videoId);
+      this.inflight.delete(key);
     }
   }
 
   setOffset(videoId: string, offsetMs: number): number {
     this.ensure();
-    const v = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(offsetMs / 100) * 100));
+    const v = Math.max(-KARAOKE_MAX_OFFSET_MS, Math.min(KARAOKE_MAX_OFFSET_MS, Math.round(offsetMs / 100) * 100));
     this.db.run(
       `INSERT INTO karaoke_lyrics (video_id, synced, found, offset_ms, fetched_at) VALUES (?, NULL, 0, ?, 0)
        ON CONFLICT(video_id) DO UPDATE SET offset_ms = excluded.offset_ms`,
@@ -90,18 +199,25 @@ export class LyricsService {
 
   private async fetchAndStore(q: LyricsQuery, offsetMs: number): Promise<KaraokeLyricsResult> {
     let synced: string | null = null;
+    let plainText: string | null = null;
     try {
-      synced = await this.lookup(q);
+      const res = await this.lookup(q);
+      synced = res.synced;
+      plainText = res.plainText;
     } catch {
       // offline or LRCLIB down: show nothing, ask again next time (no negative cache)
-      return { found: false, synced: null, offsetMs };
+      return { found: false, synced: null, offsetMs, status: 'not-found', plainText: null };
     }
+    // A nudge made during the lookup must win over the offset captured before the request.
+    offsetMs = this.db.queryOne<{ offset_ms: number }>('SELECT offset_ms FROM karaoke_lyrics WHERE video_id = ?', [q.videoId])?.offset_ms ?? offsetMs;
     this.db.run(
-      `INSERT INTO karaoke_lyrics (video_id, synced, found, offset_ms, fetched_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(video_id) DO UPDATE SET synced = excluded.synced, found = excluded.found, fetched_at = excluded.fetched_at`,
-      [q.videoId, synced, synced ? 1 : 0, offsetMs, this.now()]
+      `INSERT INTO karaoke_lyrics (video_id, synced, found, offset_ms, fetched_at, plain_text) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(video_id) DO UPDATE SET synced = excluded.synced, found = excluded.found, fetched_at = excluded.fetched_at, plain_text = excluded.plain_text`,
+      [q.videoId, synced, synced ? 1 : 0, offsetMs, this.now(), plainText]
     );
-    return { found: Boolean(synced), synced, offsetMs };
+    if (synced) return { found: true, synced, offsetMs, status: 'synced', plainText };
+    if (plainText) return { found: false, synced: null, offsetMs, status: 'plain-only', plainText };
+    return { found: false, synced: null, offsetMs, status: 'not-found', plainText: null };
   }
 
   private async getJson(url: string): Promise<{ status: number; body: unknown }> {
@@ -115,21 +231,55 @@ export class LyricsService {
     }
   }
 
-  private async lookup(q: LyricsQuery): Promise<string | null> {
+  private async lookup(q: LyricsQuery): Promise<{ synced: string | null; plainText: string | null }> {
     const { artist, track } = guessArtistTrack(q.title, q.artist);
     const qs = new URLSearchParams({ artist_name: artist, track_name: track });
     if (q.album) qs.set('album_name', q.album);
     if (q.durationSec > 0) qs.set('duration', String(Math.round(q.durationSec)));
     const exact = await this.getJson(`${LRCLIB_BASE}/get?${qs.toString()}`);
-    const direct = (exact.body as { syncedLyrics?: unknown } | null)?.syncedLyrics;
-    if (typeof direct === 'string' && direct.trim()) return direct;
     if (exact.status >= 500) throw new Error('LRCLIB');
-    // not found with that exact data: nearest search hit by duration
+    const exactBody = exact.body as LrcLibHit | null;
+    const matches = (h: LrcLibHit, direct = false): boolean => {
+      if (!h || typeof h !== 'object') return false;
+      if ((!direct || h.artistName !== undefined) && normText(stripNoise(String(h.artistName ?? ''))) !== normText(artist)) return false;
+      if ((!direct || h.trackName !== undefined) && normText(stripNoise(String(h.trackName ?? ''))) !== normText(track)) return false;
+      const dur = Number(h.duration);
+      return !(q.durationSec > 0 && dur > 0 && Number.isFinite(dur) && Math.abs(dur - q.durationSec) > DURATION_TOLERANCE_SEC);
+    };
+    const directSynced = matches(exactBody ?? {}, true) ? nonEmptyStr(exactBody?.syncedLyrics) : null;
+    const directPlain = matches(exactBody ?? {}, true) ? nonEmptyStr(exactBody?.plainLyrics) : null;
+    if (directSynced) return { synced: directSynced, plainText: directPlain };
+
+    // not found (or only plain lyrics on exact hit): search and rank by artist+track match & duration closeness (±25 s)
     const found = await this.getJson(`${LRCLIB_BASE}/search?${new URLSearchParams({ track_name: track, artist_name: artist }).toString()}`);
-    if (!Array.isArray(found.body)) return null;
-    const hits = (found.body as Array<{ syncedLyrics?: unknown; duration?: unknown }>).filter(
-      (h) => typeof h.syncedLyrics === 'string' && h.syncedLyrics.trim() && (q.durationSec <= 0 || Math.abs(Number(h.duration) - q.durationSec) <= 4)
-    );
-    return hits.length > 0 ? (hits[0].syncedLyrics as string) : null;
+    if (found.status >= 500) throw new Error('LRCLIB');
+    if (!Array.isArray(found.body)) return { synced: null, plainText: directPlain };
+
+    const withinDuration = (found.body as LrcLibHit[]).filter((h) => {
+      if (!matches(h)) return false;
+      if (q.durationSec <= 0) return true;
+      const dur = Number(h.duration);
+      if (!Number.isFinite(dur) || dur <= 0) return true;
+      return Math.abs(dur - q.durationSec) <= DURATION_TOLERANCE_SEC;
+    });
+
+    const syncedHits = withinDuration
+      .filter((h) => nonEmptyStr(h.syncedLyrics) !== null)
+      .sort((a, b) => scoreHit(b, artist, track, q.durationSec) - scoreHit(a, artist, track, q.durationSec));
+    if (syncedHits.length > 0) {
+      const top = syncedHits[0];
+      return {
+        synced: nonEmptyStr(top.syncedLyrics),
+        plainText: nonEmptyStr(top.plainLyrics) ?? directPlain
+      };
+    }
+
+    const plainHits = withinDuration
+      .filter((h) => nonEmptyStr(h.plainLyrics) !== null)
+      .sort((a, b) => scoreHit(b, artist, track, q.durationSec) - scoreHit(a, artist, track, q.durationSec));
+    return {
+      synced: null,
+      plainText: plainHits.length > 0 ? nonEmptyStr(plainHits[0].plainLyrics) : directPlain
+    };
   }
 }

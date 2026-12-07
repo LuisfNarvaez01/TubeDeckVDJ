@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { YouTubeTrack } from '../../shared/types';
 import { cleanTrackTitleForOsd } from '../video/OverlayCompositor';
+import { SimpleKaraokePanel } from './SimpleKaraokePanel';
 
 export type BoothViewMode = 'dj' | 'simple';
 export const VIEW_MODE_STORAGE_KEY = 'proyecta.viewMode';
@@ -562,6 +563,8 @@ export function SimpleBoothView({
         >
           {rightTab === 'queue' ? queueContent : requestsContent}
         </div>
+
+        <SimpleKaraokePanel />
       </aside>
     </main>
   );

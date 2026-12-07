@@ -1,20 +1,44 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Mic, Minus, Plus } from 'lucide-react';
-import type { DeckId, KaraokeFlags } from '../../shared/types';
+import { Eye, Mic, Minus, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  KARAOKE_MAX_OFFSET_MS,
+  type DeckId,
+  type KaraokeFlags,
+  type KaraokeLyricStyle
+} from '../../shared/types';
 import { getKaraokeController } from '../karaoke/KaraokeController';
 import { resetKaraokeAudio, setDeckPitch, setDeckVocalReduction, useKaraokeAudioStore } from '../karaoke/karaokeAudio';
+import {
+  formatLyricOffsetSec,
+  handleLyricOptionKey,
+  LYRIC_ACCENT_OPTIONS,
+  LYRIC_BACKDROP_OPTIONS,
+  LYRIC_MODE_OPTIONS,
+  LYRIC_POSITION_OPTIONS,
+  LYRIC_SIZE_OPTIONS,
+  LYRIC_STATUS_LABELS
+} from '../karaoke/lyricStyle';
 import { MIC_STATE_TEXT } from '../karaoke/scoring';
 import { useKaraokeStore } from '../karaoke/useKaraokeStore';
+import { useDeckStore } from '../store/useDeckStore';
+import { useMixerStore } from '../store/useMixerStore';
 
 const controlBtn =
   'inline-flex items-center justify-center gap-1 rounded border border-white/[0.06] bg-raised px-2 py-1 text-[11px] font-medium text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink disabled:opacity-40 cursor-pointer';
 
+const chipBtn = (active: boolean): string =>
+  `inline-flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 cursor-pointer ${
+    active
+      ? 'border-live/50 bg-live/15 text-ink'
+      : 'border-white/[0.06] bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
+  }`;
+
 const FEATURES: Array<{ key: keyof KaraokeFlags; label: string; hint: string }> = [
-  { key: 'lyrics', label: 'Letra sincronizada', hint: 'Dos líneas en Pantalla 2 con barrido, desde LRCLIB. No se dibuja si el título dice «karaoke» o «lyrics».' },
+  { key: 'lyrics', label: 'Letra sincronizada', hint: 'Dos líneas en Pantalla 2 con barrido, desde LRCLIB. Se oculta si el video ya trae letra en pantalla.' },
   { key: 'singers', label: 'Turnos de cantantes', hint: 'El QR muestra «Quiero cantar». Los turnos aparecen en Pedidos.' },
   { key: 'scoring', label: 'Puntaje y aplausómetro', hint: 'Con micrófono suma voz, afinación y aplauso. Es un juego, no una evaluación.' },
   { key: 'duel', label: 'Duelo', hint: 'Dos cantantes seguidos y el público vota 30 s desde el celular.' },
-  { key: 'reactions', label: 'Reacciones del público', hint: 'Emojis que suben flotando en Pantalla 2 (máximo 12 a la vez, uno cada 2 s por celular).' },
+  { key: 'reactions', label: 'Reacciones del público', hint: 'Reacciones que suben flotando en Pantalla 2 (máximo 12 a la vez, una cada 2 s por celular).' },
   { key: 'pitch', label: 'Tono ±', hint: 'Sube o baja hasta 4 semitonos sin cambiar la velocidad.' },
   { key: 'vocalRemove', label: 'Quitar voz', hint: 'Reduce la voz de la canción para temas sin versión karaoke.' },
   { key: 'preferKaraoke', label: 'Preferir versión karaoke', hint: 'Los turnos buscan primero versiones karaoke.' },
@@ -145,7 +169,12 @@ export function KaraokeSettings(): ReactElement {
         </div>
       ) : null}
 
-      {flags.lyrics ? <LyricsOffset /> : null}
+      {flags.lyrics ? (
+        <>
+          <LyricsOffset />
+          <LyricStyleSection />
+        </>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={controlBtn} onClick={() => void window.tubedeckAPI?.karaokeAction?.({ type: 'close-night' })}>
@@ -156,28 +185,232 @@ export function KaraokeSettings(): ReactElement {
   );
 }
 
-/** ±0,1 s to line the lyrics up with the song on air; saved per song. */
+/** ±30 s sync offset + status + quick alignment for the song currently on air. */
 function LyricsOffset(): ReactElement {
   const ctl = getKaraokeController();
   const { has, offsetMs: off } = useKaraokeStore((s) => s.lyrics);
+  const lyricsStatus = useKaraokeStore((s) => s.lyricsStatus);
+  const plainText = useKaraokeStore((s) => s.plainText);
+  const crossfader = useMixerStore((s) => s.crossfader);
+  const decks = useDeckStore((s) => s.decks);
+  const [showPlain, setShowPlain] = useState(false);
+
+  const onAirDeck: DeckId = crossfader <= 0.5 ? 'A' : 'B';
+  const otherDeck: DeckId = onAirDeck === 'A' ? 'B' : 'A';
+  const activeDeck: DeckId = decks[onAirDeck].track || !decks[otherDeck].playing ? onAirDeck : otherDeck;
+  const activeTrack = decks[activeDeck].track;
+  const playbackSec = ctl.getOnAirTimeSec() ?? decks[activeDeck].currentTimeSec;
+
+  const setRemote = (videoId: string, ms: number) =>
+    window.tubedeckAPI?.setKaraokeLyricsOffset?.(videoId, ms) ?? Promise.resolve({ success: true as const, data: ms });
+
   const nudge = (ms: number): void => {
-    const api = window.tubedeckAPI;
-    if (!api?.setKaraokeLyricsOffset) return;
-    ctl.nudgeOffset(ms, api.setKaraokeLyricsOffset);
+    ctl.nudgeOffset(ms, setRemote);
   };
+
+  const statusTone =
+    lyricsStatus === 'synced'
+      ? 'border-deck-a/40 bg-deck-a/10 text-deck-a'
+      : lyricsStatus === 'hidden-baked'
+        ? 'border-deck-b/40 bg-deck-b/10 text-ink'
+        : 'border-white/[0.08] bg-raised text-ink-soft';
+
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded border border-white/[0.06] bg-raised/50 px-2 py-1.5">
-      <span className="font-medium text-ink">Desfase de la letra</span>
-      <button type="button" className={controlBtn} aria-label="Adelantar la letra 0,1 segundos" disabled={!has} onClick={() => nudge(100)}>
-        <Plus className="h-3 w-3" />
-      </button>
-      <span className="w-20 text-center font-mono-tabular text-ink" aria-live="polite">
-        {(off / 1000).toFixed(1).replace('.', ',')} s
-      </span>
-      <button type="button" className={controlBtn} aria-label="Atrasar la letra 0,1 segundos" disabled={!has} onClick={() => nudge(-100)}>
-        <Minus className="h-3 w-3" />
-      </button>
-      <span className="text-[11px] text-muted">{has ? 'Para la canción que suena ahora.' : 'Se activa cuando suena una canción con letra.'}</span>
+    <div className="grid gap-2 rounded border border-white/[0.06] bg-raised/50 p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium text-ink">Sincronía de la letra (±{KARAOKE_MAX_OFFSET_MS / 1000} s)</span>
+        <span role="status" className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusTone}`}>
+          {LYRIC_STATUS_LABELS[lyricsStatus]}
+        </span>
+      </div>
+
+      {lyricsStatus === 'hidden-baked' ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/[0.06] bg-ground/60 px-2.5 py-1.5 text-[11px] text-ink-soft">
+          <span>Este video ya parece traer la letra en pantalla.</span>
+          <button
+            type="button"
+            className={controlBtn}
+            onClick={() => ctl.setForceShowBaked(true)}
+          >
+            <Eye className="h-3 w-3" />
+            Mostrar de todos modos
+          </button>
+        </div>
+      ) : null}
+
+      {lyricsStatus === 'plain-only' && plainText ? (
+        <div className="grid gap-1.5 rounded border border-white/[0.06] bg-ground/60 p-2 text-[11px] text-ink-soft">
+          <div className="flex items-center justify-between gap-2">
+            <span>Solo hay letra sin tiempos; no se proyecta en Pantalla 2.</span>
+            <button type="button" className={controlBtn} onClick={() => setShowPlain((v) => !v)}>
+              {showPlain ? 'Ocultar texto' : 'Ver texto'}
+            </button>
+          </div>
+          {showPlain ? (
+            <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded bg-surface p-2 font-sans text-[11px] text-ink">
+              {plainText}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={controlBtn} aria-label="Atrasar la letra 1 segundo" disabled={!has || off <= -KARAOKE_MAX_OFFSET_MS} onClick={() => nudge(-1000)}>
+          -1 s
+        </button>
+        <button type="button" className={controlBtn} aria-label="Atrasar la letra 0,2 segundos" disabled={!has || off <= -KARAOKE_MAX_OFFSET_MS} onClick={() => nudge(-200)}>
+          -0,2 s
+        </button>
+        <button type="button" className={controlBtn} aria-label="Restablecer desfase a 0 segundos" disabled={!has || off === 0} onClick={() => ctl.setOffsetMs(0, setRemote)}>
+          0 s
+        </button>
+        <span className="min-w-16 text-center font-mono-tabular text-xs font-semibold text-ink" aria-live="polite">
+          {formatLyricOffsetSec(off)}
+        </span>
+        <button type="button" className={controlBtn} aria-label="Adelantar la letra 0,2 segundos" disabled={!has || off >= KARAOKE_MAX_OFFSET_MS} onClick={() => nudge(200)}>
+          +0,2 s
+        </button>
+        <button type="button" className={controlBtn} aria-label="Adelantar la letra 1 segundo" disabled={!has || off >= KARAOKE_MAX_OFFSET_MS} onClick={() => nudge(1000)}>
+          +1 s
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={controlBtn}
+          disabled={!has}
+          onClick={() => ctl.alignFirstLyricNow(playbackSec, setRemote)}
+        >
+          Sincronizar primera línea aquí
+        </button>
+        <button
+          type="button"
+          className={controlBtn}
+          disabled={!activeTrack && !ctl.hasOnAir()}
+          onClick={() => ctl.refreshLyrics()}
+        >
+          <RefreshCw className="h-3 w-3" />
+          Rebuscar letra
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const ACCENT_DOT_CLASS: Record<KaraokeLyricStyle['accent'], string> = {
+  white: 'bg-ink',
+  gold: 'bg-amber-400',
+  cyan: 'bg-deck-a'
+};
+
+function LyricStyleSection(): ReactElement {
+  const ctl = getKaraokeController();
+  const style = useKaraokeStore((s) => s.lyricStyle);
+
+  const patch = (next: Partial<KaraokeLyricStyle>): void => {
+    ctl.setLyricStyle({ ...style, ...next });
+  };
+
+  return (
+    <div className="grid gap-2.5 rounded border border-white/[0.06] bg-raised/50 p-2.5">
+      <div className="flex items-center gap-1.5">
+        <Sparkles className="h-3.5 w-3.5 text-deck-a" aria-hidden="true" />
+        <p className="font-medium text-ink">Diseño de letra en Pantalla 2</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" onKeyDown={handleLyricOptionKey} aria-label="Estilo de letra">
+        {LYRIC_MODE_OPTIONS.map((opt) => {
+          const active = style.mode === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => patch({ mode: opt.id })}
+              className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors duration-150 cursor-pointer ${
+                active
+                  ? 'border-live/50 bg-live/15 text-ink'
+                  : 'border-white/[0.06] bg-surface text-ink-soft hover:bg-raised-2 hover:text-ink'
+              }`}
+            >
+              <span className="text-xs font-semibold">{opt.label}</span>
+              <span className="text-[10px] leading-tight text-muted">{opt.hint}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-1">
+          <span className="text-[11px] text-muted">Tamaño</span>
+          <div className="flex flex-wrap gap-1" role="group" onKeyDown={handleLyricOptionKey} aria-label="Tamaño de letra">
+            {LYRIC_SIZE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={style.size === opt.id}
+                onClick={() => patch({ size: opt.id })}
+                className={chipBtn(style.size === opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-1">
+          <span className="text-[11px] text-muted">Posición</span>
+          <div className="flex flex-wrap gap-1" role="group" onKeyDown={handleLyricOptionKey} aria-label="Posición de letra">
+            {LYRIC_POSITION_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={style.position === opt.id}
+                onClick={() => patch({ position: opt.id })}
+                className={chipBtn(style.position === opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-1">
+          <span className="text-[11px] text-muted">Fondo</span>
+          <div className="flex flex-wrap gap-1" role="group" onKeyDown={handleLyricOptionKey} aria-label="Fondo de letra">
+            {LYRIC_BACKDROP_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={style.backdrop === opt.id}
+                onClick={() => patch({ backdrop: opt.id })}
+                className={chipBtn(style.backdrop === opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-1">
+          <span className="text-[11px] text-muted">Color</span>
+          <div className="flex flex-wrap gap-1" role="group" onKeyDown={handleLyricOptionKey} aria-label="Color de letra">
+            {LYRIC_ACCENT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={style.accent === opt.id}
+                onClick={() => patch({ accent: opt.id })}
+                className={chipBtn(style.accent === opt.id)}
+              >
+                <span className={`h-2 w-2 rounded-full ${ACCENT_DOT_CLASS[opt.id]}`} aria-hidden="true" />
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -13,6 +13,9 @@ import {
 } from '../../../src/renderer/components/SimpleBoothView';
 import { useDeckStore } from '../../../src/renderer/store/useDeckStore';
 import { useLibraryStore } from '../../../src/renderer/store/useLibraryStore';
+import { useKaraokeStore, INITIAL_KARAOKE } from '../../../src/renderer/karaoke/useKaraokeStore';
+import { useKaraokeAudioStore } from '../../../src/renderer/karaoke/karaokeAudio';
+import { SimpleKaraokePanel } from '../../../src/renderer/components/SimpleKaraokePanel';
 import { useMixerStore } from '../../../src/renderer/store/useMixerStore';
 
 const TRACK_1: YouTubeTrack = {
@@ -50,6 +53,8 @@ const DJ_JARGON_TERMS = ['Pitch', 'EQ', 'PFL', 'Sync', 'Jog', 'Crossfader', 'Cam
 describe('SimpleBoothView and simpleMode components', () => {
   beforeEach(() => {
     localStorage.clear();
+    useKaraokeStore.setState({ snapshot: INITIAL_KARAOKE, lyricsStatus: 'off' });
+    useKaraokeAudioStore.setState({ pitch: { A: 0, B: 0 }, vocal: { A: false, B: false } });
     (globalThis as Record<string, unknown>).__APP_VERSION__ = '3.9.0';
     useLibraryStore.setState({
       searchInput: '',
@@ -157,6 +162,7 @@ describe('SimpleBoothView and simpleMode components', () => {
     );
 
     expect(screen.getByText('Sonando ahora')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Karaoke en vista sencilla' })).toBeTruthy();
     expect(screen.getByText('Pedido · Mesa 7')).toBeTruthy();
     expect(screen.getByText('Pulso listo')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /Poner ahora/ }).length).toBeGreaterThan(0);
@@ -198,6 +204,29 @@ describe('SimpleBoothView and simpleMode components', () => {
     expect(screen.queryByRole('button', { name: /Cargar .* en el deck A/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Poner ahora: Tarde Lo Conocí/ }));
     expect(onPlayNow).toHaveBeenCalledWith([LOCAL_TRACK]);
+  });
+
+  it('sends simple karaoke controls to the audible deck, including channel faders', () => {
+    useDeckStore.setState(st => ({ decks: { A: { ...st.decks.A, track: TRACK_1, playing: true }, B: { ...st.decks.B, track: TRACK_2, playing: true } } }));
+    useMixerStore.setState(st => ({ crossfader: 0.4, channels: { A: { ...st.channels.A, fader: 0 }, B: { ...st.channels.B, fader: 1 } } }));
+    const setKaraokeFlags = vi.fn();
+    const setGuestPageSettings = vi.fn();
+    (window as unknown as { tubedeckAPI: unknown }).tubedeckAPI = { setKaraokeFlags, setGuestPageSettings };
+    render(<SimpleKaraokePanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Subir tono' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Quitar voz' }));
+    expect(useKaraokeAudioStore.getState().pitch).toEqual({ A: 0, B: 1 });
+    expect(useKaraokeAudioStore.getState().vocal).toEqual({ A: false, B: true });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Letra en P2' }));
+    expect(setKaraokeFlags).toHaveBeenCalledWith({ lyrics: true });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'QR en P2' }));
+    expect(setGuestPageSettings).toHaveBeenCalled();
+    for (const label of ['Clásico', 'Cine', 'Escenario', 'Compacto']) expect(screen.getByRole('button', { name: label })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cine' }));
+    expect(useKaraokeStore.getState().lyricStyle.mode).toBe('cine');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Cine' }), { key: 'ArrowRight' });
+    expect(useKaraokeStore.getState().lyricStyle.mode).toBe('escenario');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Escenario' }));
   });
 
   it('preserves exact same master <canvas> and <audio> DOM nodes when toggling DJ <-> Sencilla in App', () => {

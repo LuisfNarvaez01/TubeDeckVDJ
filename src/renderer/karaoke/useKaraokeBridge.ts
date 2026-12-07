@@ -1,14 +1,24 @@
 import { useEffect } from 'react';
+import type { KaraokeLyricStyle } from '../../shared/types';
 import { getKaraokeController } from './KaraokeController';
+import { KARAOKE_LYRIC_STYLE_SETTING_KEY, sanitizeLyricStyle } from './lyricStyle';
 import { useKaraokeStore } from './useKaraokeStore';
 
 /** Keeps the karaoke store and Screen 2's layer in step with the main process. */
 export function useKaraokeBridge(): void {
   useEffect(() => {
     const api = window.tubedeckAPI;
-    if (!api?.karaokeSnapshot || !api.onKaraokeEvent) return;
+    if (!api) return;
     const ctl = getKaraokeController();
     let alive = true;
+
+    void api.getSetting?.<Partial<KaraokeLyricStyle> | null>(KARAOKE_LYRIC_STYLE_SETTING_KEY, null)?.then((res) => {
+      if (alive && res?.success && res.data) {
+        ctl.setLyricStyle(sanitizeLyricStyle(res.data), false);
+      }
+    });
+
+    if (!api.karaokeSnapshot || !api.onKaraokeEvent) return;
     const apply = (s: Parameters<typeof ctl.setSnapshot>[0]): void => {
       useKaraokeStore.getState().setSnapshot(s);
       ctl.setSnapshot(s);
