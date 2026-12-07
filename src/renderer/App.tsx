@@ -53,6 +53,7 @@ import { LocalLibraryTab } from './components/LocalLibraryTab';
 import { MixerCenter } from './components/MixerCenter';
 import { OverlayControls } from './components/OverlayControls';
 import { QueueTab } from './components/QueueTab';
+import { PulsoControl } from './components/PulsoControl';
 import { RequestsTab } from './components/RequestsTab';
 import { currentCandidate, pickUpNext, queueRequestOrder, SongRequestBridge } from './dj/SongRequestBridge';
 import { PromoDriver } from './video/promoDriver';
@@ -310,6 +311,7 @@ function ConnectedSimpleBoothView({
       activeBarChip={activeBarChip}
       barChipBusy={barChipBusy}
       masterCanvasRef={masterCanvasRef}
+      pulsoSlot={<PulsoControl compact />}
       searchContent={searchContent}
       localContent={localContent}
       queueContent={queueContent}
@@ -1653,7 +1655,7 @@ export function App(): ReactElement {
             });
             forceOutro = outroRes.shouldExitEarly;
           }
-          if ((lib.automixEnabled || requestsOnly) && deckState.track && deckState.durationSec > 0) {
+          if ((lib.automixEnabled || pulsoSt.enabled || requestsOnly) && deckState.track && deckState.durationSec > 0) {
             void queueEngineRef.current
               .tick(
                 {
@@ -3001,6 +3003,7 @@ export function App(): ReactElement {
     <QueueTab
       simpleMode={simpleMode}
       hideTitle={simpleMode || showRequestsTab}
+      pulsoSlot={!simpleMode ? <PulsoControl compact /> : undefined}
       onLoadFromQueue={async (deck, queueId) => {
         const item = queueEngineRef.current.dequeueById(queueId);
         if (!item) return;

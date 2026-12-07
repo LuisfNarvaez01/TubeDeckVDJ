@@ -131,7 +131,6 @@ export function QueueTab({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {pulsoSlot ?? null}
           {!simpleMode ? (
             <>
               <button
@@ -182,6 +181,8 @@ export function QueueTab({
           ) : null}
         </div>
       </div>
+
+      {!simpleMode && pulsoSlot ? <div className="shrink-0">{pulsoSlot}</div> : null}
 
       {/* Collapsible options */}
       {!simpleMode && optionsOpen ? (

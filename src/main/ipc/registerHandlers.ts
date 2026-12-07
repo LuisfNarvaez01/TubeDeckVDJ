@@ -792,7 +792,9 @@ export function registerIpcHandlers(services: MainServices): void {
   );
 
   ipcMain.handle(IPC_CHANNELS.AUTOMIX_INSIGHTS, () =>
-    wrapResult(() => buildAutomixInsights(services.db, services.taste))
+    wrapResult(() =>
+      buildAutomixInsights(services.db, services.taste, services.vdjHistory?.getInsightsForAutomix())
+    )
   );
 
   ipcMain.handle(
