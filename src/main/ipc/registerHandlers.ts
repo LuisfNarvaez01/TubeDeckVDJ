@@ -560,7 +560,13 @@ export function registerIpcHandlers(services: MainServices): void {
 
   ipcMain.handle(IPC_CHANNELS.DB_UPSERT_TRACK_META, (_event, rawTrack: unknown) =>
     wrapResult(() => {
-      const obj = z.object({ videoId: VideoIdSchema }).passthrough().parse(rawTrack);
+      const obj = z
+        .object({
+          videoId: VideoIdSchema,
+          cueInSec: z.number().finite().min(0).max(180).nullable().optional()
+        })
+        .passthrough()
+        .parse(rawTrack);
       return services.db.upsertTrackMetadata(obj);
     })
   );

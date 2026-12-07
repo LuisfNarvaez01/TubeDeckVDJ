@@ -1,10 +1,17 @@
 import { looseSongKey } from '../../shared/songIdentity';
 import { pickSimilarTrack } from './localFallback';
 import type { AutomixInsights, DeckId, YouTubeTrack } from '../../shared/types';
-import { genreOf } from './automix/genreOf';
+import { genreOf, type Genre } from './automix/genreOf';
 import { buildMomentSeeds, pickSeed } from './automix/momentSeeds';
 import { passesQuality } from './automix/qualityFilter';
 import { currentRun, pickBest, type PlayedRef } from './automix/scoreCandidate';
+import type { EnergyProfile } from './pulso/energyCurve';
+import {
+  buildTandaStatus,
+  chooseNextGenreHint,
+  drawTandaTarget,
+  type TandaStatus
+} from './pulso/tandaPlanner';
 
 export type QueueSource = 'user' | 'youtube-radio' | 'local' | 'request';
 
@@ -51,6 +58,10 @@ export interface AutomixOptions {
    * no backup songs, no other queued songs).
    */
   onlyRequests?: boolean;
+  /** Autonomous DJ mode "Pulso": false by default (100% parity with 3.8). */
+  pulsoEnabled?: boolean;
+  /** Energy curve profile when Pulso is enabled ('auto' by default). */
+  energyProfile?: EnergyProfile;
 }
 
 export interface AutomixTickContext {
@@ -65,6 +76,8 @@ export interface AutomixTickContext {
   /** On-air song text, used to find a similar backup song. */
   activeTitle?: string;
   activeChannel?: string;
+  /** True when Pulso Smart Outro detected sustained silence in the last 35 s. */
+  forceOutro?: boolean;
 }
 
 export interface AutomixCallbacks {
@@ -108,6 +121,7 @@ const MAX_EXCLUDE_IDS = 300;
 const MAX_RECENT_SEEDS = 12;
 const MAX_ON_AIR = 30;
 const INSIGHTS_TTL_MS = 5 * 60_000;
+const PULSO_INSIGHTS_TTL_MS = 30_000;
 
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 export function isYouTubeVideoId(id: string | null | undefined): id is string {
@@ -175,10 +189,31 @@ export class QueueAndAutomixEngine {
   private idCounter = 0;
   /** Songs that were on air this session, newest last, with their genre (smart Automix). */
   private recentOnAir: PlayedRef[] = [];
-  /** Songs in a row of one genre before turning to a neighbour: 4 to 6, drawn per run. */
+  /** Songs in a row of one genre before turning to a neighbour: 4 to 6 (3.8), or 2 to 4 in Pulso. */
   private runTarget = 5;
   private insights: AutomixInsights | null = null;
   private insightsAtMs = -Infinity;
+  private pulsoActive = false;
+  private energyProfile: EnergyProfile = 'auto';
+  private nextGenreHint: Genre | null = null;
+
+  getPulsoStatus(nowMs = Date.now()): {
+    enabled: boolean;
+    profile: EnergyProfile;
+    tanda: TandaStatus;
+  } {
+    return {
+      enabled: this.pulsoActive,
+      profile: this.energyProfile,
+      tanda: buildTandaStatus(
+        this.recentOnAir,
+        this.runTarget,
+        this.energyProfile,
+        new Date(nowMs).getHours(),
+        this.nextGenreHint
+      )
+    };
+  }
 
   private nextId(): string {
     this.idCounter += 1;
@@ -499,7 +534,12 @@ export class QueueAndAutomixEngine {
     return Array.from(excluded).filter(isYouTubeVideoId).slice(-MAX_EXCLUDE_IDS);
   }
 
-  private noteOnAir(context: AutomixTickContext): void {
+  private noteOnAir(
+    context: AutomixTickContext,
+    pulsoEnabled: boolean,
+    energyProfile: EnergyProfile,
+    nowMs: number
+  ): void {
     const id = context.activeVideoId;
     if (!id || !context.activeTitle || this.recentOnAir[this.recentOnAir.length - 1]?.videoId === id) return;
     const before = currentRun(this.recentOnAir).genre;
@@ -508,12 +548,27 @@ export class QueueAndAutomixEngine {
       ...this.recentOnAir,
       { videoId: id, title: context.activeTitle, channel: context.activeChannel ?? '', genre }
     ].slice(-MAX_ON_AIR);
-    if (genre !== before) this.runTarget = 4 + Math.floor(this.random() * 3);
+    if (pulsoEnabled) {
+      if (genre !== before) this.runTarget = drawTandaTarget(this.random);
+      this.nextGenreHint = chooseNextGenreHint(
+        genre,
+        energyProfile,
+        new Date(nowMs).getHours(),
+        this.random
+      );
+    } else if (genre !== before) {
+      this.runTarget = 4 + Math.floor(this.random() * 3);
+    }
   }
 
-  private async loadInsights(callbacks: AutomixCallbacks, nowMs: number): Promise<AutomixInsights | null> {
+  private async loadInsights(
+    callbacks: AutomixCallbacks,
+    nowMs: number,
+    pulsoEnabled: boolean
+  ): Promise<AutomixInsights | null> {
     if (!callbacks.getAutomixInsights) return null;
-    if (nowMs - this.insightsAtMs < INSIGHTS_TTL_MS) return this.insights;
+    const ttl = pulsoEnabled ? PULSO_INSIGHTS_TTL_MS : INSIGHTS_TTL_MS;
+    if (nowMs - this.insightsAtMs < ttl) return this.insights;
     this.insightsAtMs = nowMs;
     try {
       this.insights = await withTimeout(callbacks.getAutomixInsights(), 5000, 'Automix insights');
@@ -525,14 +580,17 @@ export class QueueAndAutomixEngine {
 
   private async ensureRadioSuggestionQueued(
     context: AutomixTickContext,
+    options: AutomixOptions,
     callbacks: AutomixCallbacks,
     nowMs: number
   ): Promise<void> {
     if (!callbacks.fetchSuggestedTracks) return;
     const seeds = this.radioSeedCandidates(context);
     if (seeds.length === 0) return;
+    const pulsoEnabled = Boolean(options.pulsoEnabled);
+    const energyProfile: EnergyProfile = options.energyProfile ?? 'auto';
     const smart = Boolean(callbacks.getAutomixInsights);
-    const insights = smart ? await this.loadInsights(callbacks, nowMs) : null;
+    const insights = smart ? await this.loadInsights(callbacks, nowMs, pulsoEnabled) : null;
     const excluded = this.collectExcludeIds(context);
     const isFresh = (t: YouTubeTrack): boolean => !excluded.has(t.videoId) && !this.isQueuedOrPlayedSong(t);
 
@@ -588,7 +646,9 @@ export class QueueAndAutomixEngine {
         runTarget: this.runTarget,
         lastPlayedAt: this.lastPlayedAtById,
         insights,
-        now: nowMs
+        now: nowMs,
+        pulsoEnabled,
+        ...(pulsoEnabled ? { energyProfile, targetNextGenre: this.nextGenreHint } : {})
       };
       let best = pickBest(base, this.radioPool, this.random) ?? pickBest({ ...base, relaxRun: true }, this.radioPool, this.random);
       const cycleDone = (this.radioMissCount + 1) % seeds.length === 0;
@@ -682,7 +742,7 @@ export class QueueAndAutomixEngine {
       this.autopilotNext = 'local';
     }
     const before = this.queue.length;
-    await this.ensureRadioSuggestionQueued(context, callbacks, nowMs);
+    await this.ensureRadioSuggestionQueued(context, options, callbacks, nowMs);
     if (this.queue.length === before && mode === 'autopilot') {
       this.queueFallback(context, callbacks, 'autopilot', true, true);
     }
@@ -707,6 +767,17 @@ export class QueueAndAutomixEngine {
       return;
     }
 
+    const pulsoEnabled = Boolean(options.pulsoEnabled);
+    const energyProfile: EnergyProfile = options.energyProfile ?? 'auto';
+    if (pulsoEnabled && !this.pulsoActive) {
+      this.runTarget = drawTandaTarget(this.random);
+    } else if (!pulsoEnabled && this.pulsoActive) {
+      this.runTarget = 4 + Math.floor(this.random() * 3);
+      this.nextGenreHint = null;
+    }
+    this.pulsoActive = pulsoEnabled;
+    this.energyProfile = energyProfile;
+
     const { activeDeck, remainingSec } = context;
     const inactiveDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
     this.tickLocked = true;
@@ -715,7 +786,7 @@ export class QueueAndAutomixEngine {
       if (context.activeVideoId) {
         this.playedVideoIds.add(context.activeVideoId);
       }
-      this.noteOnAir(context);
+      this.noteOnAir(context, pulsoEnabled, energyProfile, nowMs);
       // The deck on air can never be "the next one": forget stale claims on it, and any queue
       // item that was sitting there is now playing (the DJ may have mixed into it by hand).
       if (this.lastActiveDeck !== activeDeck) {
@@ -735,6 +806,7 @@ export class QueueAndAutomixEngine {
         mode === '90s' ? 90 : mode === '60s' ? 60 : mode === '30s' ? 30 : options.preloadLeadSec;
       const shouldPreloadNow =
         context.isActiveEnded ||
+        Boolean(pulsoEnabled && context.forceOutro) ||
         remainingSec <= leadSec ||
         (mode === 'immediate' && (context.elapsedSec ?? 0) >= 4);
 
@@ -805,11 +877,13 @@ export class QueueAndAutomixEngine {
         }
       }
 
-      // 2. Trigger crossfade transition when within outroTriggerSec or track ended
+      // 2. Trigger crossfade transition when within outroTriggerSec, track ended, or Pulso Smart Outro
       const loadedQueueId = this.preloadedForDeck[inactiveDeck];
       if (
         loadedQueueId &&
-        (remainingSec <= options.outroTriggerSec || context.isActiveEnded) &&
+        (remainingSec <= options.outroTriggerSec ||
+          context.isActiveEnded ||
+          Boolean(pulsoEnabled && context.forceOutro)) &&
         !this.transitionedForDeck[activeDeck]
       ) {
         const loadedItem = this.queue.find((q) => q.queueId === loadedQueueId);

@@ -1,4 +1,6 @@
+import { looseSongKey } from '../../../shared/songIdentity';
 import type { AutomixInsights, YouTubeTrack } from '../../../shared/types';
+import { energyFitScore, type EnergyProfile } from '../pulso/energyCurve';
 import { genreOf, isNeighbour, type Genre } from './genreOf';
 import { MIN_VIEWS, isOfficial, passesQuality } from './qualityFilter';
 import { parseViews } from './parseViews';
@@ -23,12 +25,25 @@ export interface ScoreContext {
   runTarget: number;
   /** When each song last played, by video id (this session). */
   lastPlayedAt: Map<string, number>;
-  insights: Pick<AutomixInsights, 'knownVideoIds' | 'affinity'> | null;
+  insights: Pick<
+    AutomixInsights,
+    | 'knownVideoIds'
+    | 'affinity'
+    | 'transitions'
+    | 'recentSongKeys'
+    | 'slotTopKeys'
+    | 'topArtists'
+    | 'nextTrackMap'
+  > | null;
   now: number;
   /** True after the pool came back empty once: the run length rule is waived. */
   relaxRun?: boolean;
   /** After a full cycle of radio seeds found nothing: the "same artist lately" rule is waived (quality and neighbour genre are not). */
   relaxArtist?: boolean;
+  /** When true, enables Pulso energy curve, A->B transition bonus and 2 h anti-repeat. False = exact 3.8 parity. */
+  pulsoEnabled?: boolean;
+  energyProfile?: EnergyProfile;
+  targetNextGenre?: Genre | null;
 }
 
 export interface Scored {
@@ -86,6 +101,22 @@ export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
 
   const playedAt = ctx.lastPlayedAt.get(track.videoId);
   if (playedAt !== undefined && ctx.now - playedAt < SONG_REPEAT_MS) return no('repetida');
+
+  const usePulso =
+    ctx.pulsoEnabled ??
+    Boolean(
+      ctx.energyProfile ||
+        ctx.insights?.transitions ||
+        ctx.insights?.nextTrackMap ||
+        ctx.insights?.recentSongKeys
+    );
+  const candKey = looseSongKey(track.title);
+  if (usePulso && ctx.insights?.recentSongKeys?.length) {
+    if ((candKey && ctx.insights.recentSongKeys.includes(candKey)) || ctx.insights.recentSongKeys.includes(track.videoId)) {
+      return no('reciente (2 h)');
+    }
+  }
+
   const mine = new Set(artistsOf(track));
   for (const r of ctx.recent.slice(-ARTIST_GAP)) {
     if (r.videoId === track.videoId || (!ctx.relaxArtist && artistsOf(r).some((k) => mine.has(k)))) return no('artista reciente');
@@ -110,6 +141,37 @@ export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
   if (official) score += 0.1;
   score += Math.min(0.15, Math.max(0, Math.log10(Math.max(views, 1) / MIN_VIEWS)) * 0.05);
   score += Math.max(-0.3, Math.min(0.3, aff / 10));
+
+  if (usePulso) {
+    const last = ctx.recent[ctx.recent.length - 1];
+    if (last) {
+      const lastKey = looseSongKey(last.title);
+      const nextList = [
+        ...(lastKey ? (ctx.insights?.transitions?.[lastKey] ?? []) : []),
+        ...(ctx.insights?.transitions?.[last.videoId] ?? []),
+        ...(lastKey ? (ctx.insights?.nextTrackMap?.[lastKey] ?? []) : [])
+      ];
+      if ((candKey && nextList.includes(candKey)) || nextList.includes(track.videoId)) {
+        score += 0.25;
+      }
+    }
+    if (candKey && ctx.insights?.slotTopKeys?.includes(candKey)) {
+      score += 0.1;
+    }
+    if (ctx.insights?.topArtists?.length) {
+      for (const a of ctx.insights.topArtists) {
+        if (mine.has(artistKey(a.artist))) {
+          score += Math.min(0.1, a.count * 0.02);
+          break;
+        }
+      }
+    }
+    score += energyFitScore(genre, ctx.energyProfile ?? 'auto', new Date(ctx.now).getHours());
+    if (ctx.recent.length > 0 && run.length >= ctx.runTarget && ctx.targetNextGenre && genre === ctx.targetNextGenre) {
+      score += 0.15;
+    }
+  }
+
   return { accepted: true, score, reason: 'ok', genre, novel };
 }
 

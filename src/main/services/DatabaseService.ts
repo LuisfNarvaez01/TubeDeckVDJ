@@ -282,6 +282,8 @@ export class DatabaseService {
       CREATE INDEX IF NOT EXISTS idx_vdj_entries_source_path ON vdj_history_entries(source_path);
       `
     );
+
+    this.applyMigration(6, 'ALTER TABLE track_metadata ADD COLUMN cue_in_sec REAL;');
   }
 
   private applyMigration(version: number, sql: string): void {
@@ -421,14 +423,15 @@ export class DatabaseService {
         track.waveformPeaks !== undefined ? track.waveformPeaks : (existing?.waveformPeaks ?? null),
       playCount: track.playCount ?? existing?.playCount ?? 0,
       musicalKey:
-        track.musicalKey !== undefined ? track.musicalKey : (existing?.musicalKey ?? null)
+        track.musicalKey !== undefined ? track.musicalKey : (existing?.musicalKey ?? null),
+      cueInSec: track.cueInSec !== undefined ? track.cueInSec : (existing?.cueInSec ?? null)
     };
 
     this.run(
       `INSERT INTO track_metadata (
          video_id, title, channel, duration_sec, thumbnail_url, bpm, beat_offset_sec,
-         gain_db, hot_cues_json, loop_json, waveform_peaks_json, play_count, musical_key
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         gain_db, hot_cues_json, loop_json, waveform_peaks_json, play_count, musical_key, cue_in_sec
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(video_id) DO UPDATE SET
          title = excluded.title,
          channel = excluded.channel,
@@ -441,7 +444,8 @@ export class DatabaseService {
          loop_json = excluded.loop_json,
          waveform_peaks_json = excluded.waveform_peaks_json,
          play_count = excluded.play_count,
-         musical_key = excluded.musical_key`,
+         musical_key = excluded.musical_key,
+         cue_in_sec = excluded.cue_in_sec`,
       [
         merged.videoId,
         merged.title,
@@ -455,7 +459,8 @@ export class DatabaseService {
         merged.loop ? JSON.stringify(merged.loop) : null,
         merged.waveformPeaks ? JSON.stringify(merged.waveformPeaks) : null,
         merged.playCount,
-        merged.musicalKey
+        merged.musicalKey,
+        merged.cueInSec
       ]
     );
 
@@ -485,7 +490,8 @@ export class DatabaseService {
       loop: parseJsonOrNull<LoopState>(row.loop_json),
       waveformPeaks: parseJsonOrNull<number[]>(row.waveform_peaks_json),
       playCount: Number(row.play_count ?? 0),
-      musicalKey: typeof row.musical_key === 'string' ? row.musical_key : null
+      musicalKey: typeof row.musical_key === 'string' ? row.musical_key : null,
+      cueInSec: row.cue_in_sec !== null && row.cue_in_sec !== undefined ? Number(row.cue_in_sec) : null
     };
   }
 
