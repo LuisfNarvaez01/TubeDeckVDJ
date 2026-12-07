@@ -1,0 +1,161 @@
+# AGENTS.md — Proyecta · reglas compartidas para agentes de IA
+
+> **Archivo maestro.** Lo leen **Antigravity (Gemini)**, **Claude Code** y **Codex** antes de tocar este repo.
+> `GEMINI.md`, `CLAUDE.md` y `.agent/rules/proyecta.md` solo apuntan aquí.
+> Al terminar cada trabajo, **agrega una entrada en la Bitácora** (al final). Así todos comparten el mismo contexto.
+
+## 1. Quién trabaja qué
+
+| Herramienta | Proyecto | Carpeta |
+|---|---|---|
+| **Antigravity** | **Proyecta** (este repo): cabina DJ/VJ, Electron | `D:\Trabajos\Pantallas` |
+| Claude Code | Lantify POS (programa principal, nube `cloud/api-worker`) | `C:\Users\Luis\Desktop\pos-system\pos-system` |
+| Codex | Página web y marketing de Lantify | `web/` y `docs/comercial/` del repo Lantify |
+
+- No edites el repo de otro agente.
+- Si un cambio necesita al otro lado (por ejemplo, la nube de Lantify), déjalo anotado en la Bitácora como **"Pendiente para Lantify"**, con qué hay que cambiar y por qué.
+
+## 2. Qué es Proyecta
+
+- **Qué hace:** la cabina DJ/VJ de bares y karaokes. Tiene 2 decks de video de YouTube o archivos locales, mixer, automix y una "Pantalla 2" que es el video proyectado al público, con overlays.
+- **Pedidos de canciones:** los clientes piden desde el QR de la mesa. En la red del local los atiende la página LAN de Proyecta; desde internet, `musica.lantifypos.com/<venueId>`, la nube de Lantify.
+- **Cuenta y licencia:** se entra con la cuenta de Lantify (usuario o correo y contraseña). La licencia es un JWS Ed25519. El plan `proyecta` es solo Proyecta; los demás planes son del POS.
+- **Usuario:** Luis, en Colombia. Todo texto visible va en **español de Colombia**, corto y claro.
+- **Publicación:** repo GitHub `LuisfNarvaez01/TubeDeckVDJ`, instalador `Proyecta-Setup-X.Y.Z.exe` con autoactualización (`electron-updater`).
+- **Versión actual:** **3.8.0** (7 dic 2026).
+
+## 3. Stack
+
+- Electron 45, electron-vite 6, React 19, TypeScript 7, Tailwind v4 (`@theme` en `src/renderer/styles/index.css`), zustand, zod (todo IPC validado) y lucide-react (iconos, **sin emojis en la UI**).
+- YouTube: `youtubei.js` (Innertube) para búsqueda, radio y playlists. `yt-dlp` (`resources/bin/`) resuelve streams, con Innertube como respaldo.
+- Datos: SQLite con `sql.js` (`src/main/services/DatabaseService.ts`, migraciones numeradas).
+- Pruebas: vitest + @testing-library/react (jsdom) y Playwright E2E.
+
+## 4. Mapa rápido
+
+El mapa completo está en `AI_CONTEXT.md` §3.
+
+| Zona | Archivos clave |
+|---|---|
+| Proceso principal | `src/main/index.ts`, `src/main/ipc/registerHandlers.ts`, `src/shared/ipcChannels.ts`, `src/preload/index.ts` |
+| Streams | `src/main/services/StreamResolverService.ts` (caché en memoria y en SQLite `stream_cache`, `warm()`) |
+| Búsqueda y radio | `src/main/services/YouTubeSearchService.ts`, `src/renderer/dj/RecommendationEngine.ts` |
+| Cola y automix | `src/renderer/dj/QueueAndAutomixEngine.ts`, `src/renderer/dj/automix/*` (calidad, géneros, puntaje, semillas del momento), `src/main/services/automixInsights.ts` |
+| Audio y video de decks | `src/renderer/audio/*` (`AudioDspEngine`, `DualDeckMediaSync`, `CueLoopTempoController`) |
+| Pantalla 2 | `src/renderer/video/OverlayCompositor.ts` (canvas: OSD, QR, "A continuación", promos, capa extra de karaoke), `promoCard.ts`, `motionMath.ts` |
+| Pedidos de clientes | `src/main/services/SongRequestsService.ts` (hub), `GuestGateway.ts`, `LocalRequestServer.ts`, `localRequestPage.ts` (página LAN), `CloudMusicConnector.ts` (WebSocket con la nube), `src/renderer/dj/SongRequestBridge.ts` |
+| Promos | `src/shared/promo.ts`, `src/main/services/PromoService.ts`, `components/PromosSettings.tsx`, `store/usePromoStore.ts` |
+| Karaoke | `src/renderer/karaoke/*` (`KaraokeController`, `KaraokeLayer`, `MicMonitor`, worklet de tono), `src/main/services/karaoke/*` (`KaraokeService`, `VoteSession`, `reactions`, `profanityFilter`, letras LRCLIB) |
+| Animación | `src/renderer/motion/*` (`motionLevel` completo/suave/apagado, `useMotionSync`), `styles/motion.css` |
+| Cuenta | `src/main/services/LantifyAccountService.ts`, `components/AccountGate.tsx` |
+| Ajustes | `components/SettingsTab.tsx`, con secciones Cuenta, Cabina y pedidos, Audio, Video y pantallas, Karaoke, YouTube y caché, MIDI y atajos, Acerca de |
+
+## 5. Reglas de implementación
+
+1. **El cambio más pequeño que resuelva el problema por completo.** Nada de refactors de paso ni dependencias nuevas sin necesidad.
+2. **Todo IPC nuevo** se declara en `ipcChannels.ts`, se valida con zod en `registerHandlers.ts` y se expone tipado en `preload/index.ts`.
+3. **Pruebas:** cada cambio de comportamiento lleva su prueba en `tests/unit/...`. Antes de dar algo por terminado, deben pasar estos tres comandos:
+   ```powershell
+   npm run typecheck
+   npm test
+   npm run build
+   ```
+4. **Lógica pura en archivos propios**, probada sin DOM. Los archivos grandes compartidos (`App.tsx`, `OverlayCompositor.ts`, `SettingsTab.tsx`, `localRequestPage.ts`) solo reciben cambios pequeños y aditivos.
+5. **Rendimiento de Pantalla 2:**
+   - Nada de `setState` por frame en `App.tsx`. El render loop (rAF) tiene que seguir a 60 fps.
+   - Las animaciones solo usan `transform` y `opacity`.
+6. **Movimiento:** toda animación respeta `motionLevel` (`getMotionLevel()`):
+   - `completo`: todas las animaciones.
+   - `suave`: solo fundidos.
+   - `apagado`: sin animación.
+
+   También respeta `prefers-reduced-motion`.
+7. **Seguridad de la página del cliente:**
+   - Solo `textContent` y `setAttribute`, **nunca `innerHTML`** con datos de clientes.
+   - Validar y limitar el tamaño de todo lo que entra.
+   - Las reacciones son de una **lista cerrada**: `clap fire heart mic hands star party love`. Nunca texto libre.
+   - Los nombres pasan por `profanityFilter`.
+   - En la LAN, votos y reacciones se cuentan **por IP**.
+8. **Marcadores intocables** en `localRequestPage.ts`. La nube de Lantify copia esta página tal cual, así que no se tocan:
+   - `<span class="pnav-by">by Lantify</span>`
+   - `<!--nav-extra-->`
+   - `<script src="/app.js"></script>`
+9. **Contrato con Lantify** (`docs/integraciones/lantify-musica.md`):
+   - Es la fuente de verdad y **debe quedar idéntico en los dos repos**. Nunca lo cambies de un solo lado.
+   - Todo campo nuevo es **opcional**, para que una nube vieja lo ignore.
+   - Si lo cambias aquí, anota en la Bitácora "Pendiente para Lantify: copiar contrato + …".
+10. **Si cambias la página del cliente** (`GUEST_HTML`, `GUEST_CSS` o `GUEST_JS` en `localRequestPage.ts`), anota "Pendiente para Lantify: copiar a `cloud/api-worker/src/musicPage.ts`".
+11. **Trampas conocidas** (ver también `AI_CONTEXT.md` §6):
+    - No declarar `__filename` ni `__dirname` a nivel superior en `src/main`.
+    - El preload es `out/preload/index.cjs`.
+    - Nunca guardar media de streaming en disco.
+    - En PowerShell 5.1 no se usa `&&`.
+12. **Git:**
+    - Commits con mensajes claros (`feat: …`, `fix: …`).
+    - **No hacer commit de `graphify-out/`**, de `node_modules`, ni de archivos personales ajenos al cambio.
+
+## 6. Reglas de diseño
+
+Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src-renderer-app-tsx.md`.
+
+- **Estilo visual:** "Muro de streaming de noche". Fondo negro puro; el color lo ponen las miniaturas y el video. Lo enfocado se eleva y lo demás se atenúa.
+- **Tokens, nunca hex sueltos en la UI:** `ground`, `surface`, `raised`, `ink`, `ink-2`, `muted`, `faint`, `deck-a #22e1f0` (cian), `deck-b #ff4fa8` (magenta), `live`, `danger`.
+- **Tipografía:** Figtree Variable local (la CSP no permite fuentes remotas). Números con `.font-mono-tabular`.
+- **Uso del color:** saturado solo en lo accionable o en vivo. Deck A y Deck B son identidad funcional (cian y magenta).
+- **Pantalla 2:** tarjetas limpias con esquinas redondeadas, firma "Proyecta · by Lantify", entradas y salidas con easing, y nunca tapar el QR ni el OSD.
+- **Calidad visual:** Luis es exigente con lo visual. Todo lo nuevo debe verse **pulido y coherente**. Revísalo en la app con `npm run dev` y toma captura antes de darlo por terminado.
+- **Accesibilidad:** labels en todos los controles, foco visible, teclado (Escape cierra los diálogos, flechas en los grupos de opciones) y `aria-live` para avisos.
+
+## 7. Publicar una versión
+
+**Solo con el OK explícito de Luis.**
+
+1. Subir la versión en `package.json` y en la primera línea de `AI_CONTEXT.md`. Agregar a `AI_CONTEXT.md` un resumen de la versión.
+2. Comprobar que pasen `typecheck`, `test` y `build`.
+3. Subir el commit y el tag:
+   ```powershell
+   git push origin HEAD:main
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+   El push del tag dispara GitHub Actions (`.github/workflows/release.yml`), que compila y publica `Proyecta-Setup-X.Y.Z.exe`, `latest.yml` y el blockmap.
+4. Verificar el release:
+   ```powershell
+   gh release view vX.Y.Z -R LuisfNarvaez01/TubeDeckVDJ
+   ```
+5. Si la versión necesita la nube nueva, primero se despliega Lantify. Lo hace Claude Code, también con el OK de Luis.
+
+## 8. Ideas y pendientes conocidos
+
+- **Probar en la cabina real lo de la 3.8.0:**
+  - El video ya no se congela con cue y altavoces.
+  - El micrófono y el puntaje del karaoke.
+  - El tono ± (AudioWorklet) en el build instalado.
+  - Cómo se ven la letra, las promos y las animaciones en Pantalla 2.
+- **Flyers con imagen en la nube:** hoy solo viaja la tarjeta. Necesita almacenamiento en la nube y el panel en Lantify POS.
+- **Tono y quitar voz:** hoy solo están en Ajustes; faltan controles en cada deck.
+- **Animación de salida de la cola:** falta, porque choca con el arrastre para reordenar.
+- **Léxico de géneros del automix:** está escrito a mano, unos 350 artistas. Hay que ajustarlo con datos reales.
+
+---
+
+## 9. Bitácora (la más reciente arriba)
+
+Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-07 · Claude Code · 3.8.0 publicada
+- Este archivo `AGENTS.md` se creó como contexto compartido con Antigravity y Codex.
+- 3.8.0 en `main` (`b6a02dc`, tag `v3.8.0`), con el instalador publicado. La nube de Lantify está desplegada (`b0e037d3`).
+- Lo que trae la 3.8.0:
+  - Se recupera el video congelado.
+  - Precarga de streams con caché en SQLite.
+  - Pegar una playlist de YouTube.
+  - QR con texto arriba y logo abajo.
+  - Posición en la cola en el celular.
+  - Automix inteligente: oficial o ≥ 1M vistas, géneros vecinos, novedad.
+  - Promos del negocio: flyers y tarjeta generada, ventana emergente en el celular y rotación en Pantalla 2.
+  - Karaoke completo: letra LRCLIB, turnos, puntaje con o sin micrófono, duelo, reacciones, tono ± y quitar voz.
+  - `motionLevel`.
+  - Requisitos del sistema en `docs/requisitos-del-sistema.md`.
+- El diseño de la 3.8 está en `docs/superpowers/specs/2026-12-04-proyecta-3-8-design.md`.
+- El contrato es idéntico en los dos repos. La página del cliente se copió a la nube.
