@@ -1,0 +1,527 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  type RefObject
+} from 'react';
+import {
+  FolderOpen,
+  ListMusic,
+  Loader2,
+  Monitor,
+  Pause,
+  Play,
+  QrCode,
+  RefreshCw,
+  Search,
+  SkipForward,
+  Volume2
+} from 'lucide-react';
+import type { YouTubeTrack } from '../../shared/types';
+import { cleanTrackTitleForOsd } from '../video/OverlayCompositor';
+
+export type BoothViewMode = 'dj' | 'simple';
+export const VIEW_MODE_STORAGE_KEY = 'proyecta.viewMode';
+
+export function readSavedViewMode(): BoothViewMode {
+  try {
+    return window.localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'simple' ? 'simple' : 'dj';
+  } catch {
+    return 'dj';
+  }
+}
+
+export function persistViewMode(mode: BoothViewMode): void {
+  try {
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // storage unavailable: keep the choice for this session only
+  }
+}
+
+export type SimpleBarChipId =
+  | 'todos'
+  | 'karaoke'
+  | 'vallenato'
+  | 'salsa'
+  | 'reggaeton'
+  | 'popular'
+  | 'mas-tocadas';
+
+export interface SimpleBarChip {
+  id: SimpleBarChipId;
+  label: string;
+  query: string | null;
+}
+
+export const SIMPLE_BAR_CHIPS: ReadonlyArray<SimpleBarChip> = [
+  { id: 'todos', label: 'Todos', query: null },
+  { id: 'karaoke', label: 'Karaoke', query: 'karaoke en español' },
+  { id: 'vallenato', label: 'Vallenato', query: 'vallenato exitos' },
+  { id: 'salsa', label: 'Salsa', query: 'salsa clasica y romantica' },
+  { id: 'reggaeton', label: 'Reggaeton', query: 'reggaeton exitos' },
+  { id: 'popular', label: 'Popular/Despecho', query: 'musica popular despecho' },
+  { id: 'mas-tocadas', label: 'Más tocadas', query: null }
+];
+
+export function formatSimpleClock(totalSec: number): string {
+  if (!Number.isFinite(totalSec) || totalSec <= 0) return '00:00';
+  const clamped = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export interface SimpleBoothViewProps {
+  activeTrack: YouTubeTrack | null;
+  activePlaying: boolean;
+  activeLoading: boolean;
+  activeError: string | null;
+  currentTimeSec: number;
+  durationSec: number;
+  originLabel: string | null;
+  masterGain: number;
+  outputOpen: boolean;
+  queueCount: number;
+  pendingRequestsCount: number;
+  activeBarChip: SimpleBarChipId;
+  barChipBusy?: boolean;
+  masterCanvasRef: RefObject<HTMLCanvasElement | null>;
+  previewSlot?: ReactNode;
+  pulsoSlot?: ReactNode;
+  searchContent: ReactNode;
+  localContent: ReactNode;
+  queueContent: ReactNode;
+  requestsContent: ReactNode;
+  onTogglePlay: () => void;
+  onSeek: (timeSec: number) => void;
+  onNextSong: () => void;
+  onMasterGainChange: (level: number) => void;
+  onToggleOutputWindow: () => void;
+  onRetryActive: () => void;
+  onSelectBarChip: (chip: SimpleBarChip) => void;
+}
+
+interface StageMirrorPreviewProps {
+  masterCanvasRef: RefObject<HTMLCanvasElement | null>;
+  activeTrack: YouTubeTrack | null;
+  outputOpen: boolean;
+}
+
+function StageMirrorPreview({
+  masterCanvasRef,
+  activeTrack,
+  outputOpen
+}: StageMirrorPreviewProps): ReactElement {
+  const mirrorRef = useRef<HTMLCanvasElement | null>(null);
+  const [hasLiveFrame, setHasLiveFrame] = useState(false);
+
+  useEffect(() => {
+    let rafId = 0;
+    let lastDraw = 0;
+
+    const draw = (now: number) => {
+      rafId = requestAnimationFrame(draw);
+      if (document.hidden || now - lastDraw < 32) return;
+      const src = masterCanvasRef.current;
+      const dst = mirrorRef.current;
+      if (!src || !dst || src.width === 0 || src.height === 0) return;
+      const ctx = dst.getContext('2d');
+      if (!ctx) return;
+      if (dst.width !== 320 || dst.height !== 180) {
+        dst.width = 320;
+        dst.height = 180;
+      }
+      try {
+        ctx.drawImage(src, 0, 0, dst.width, dst.height);
+        lastDraw = now;
+        setHasLiveFrame((prev) => (prev ? prev : true));
+      } catch {
+        // Ignore transient WebGL/canvas draw errors
+      }
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [masterCanvasRef]);
+
+  return (
+    <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-black ring-1 ring-white/[0.12]">
+      {!hasLiveFrame && activeTrack?.thumbnailUrl ? (
+        <img
+          src={activeTrack.thumbnailUrl}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover opacity-80"
+        />
+      ) : null}
+      <canvas
+        ref={mirrorRef}
+        aria-label="Previa en vivo de Pantalla 2"
+        className="relative h-full w-full object-contain"
+      />
+      <span
+        className={`pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+          outputOpen ? 'bg-live/90 text-ground' : 'bg-black/75 text-ink-soft'
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${outputOpen ? 'bg-danger' : 'bg-muted'}`}
+          aria-hidden="true"
+        />
+        {outputOpen ? 'EN VIVO' : 'PREVIA'}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Simplified YouTube-style booth for waiters, cashiers and managers: zero DJ jargon,
+ * clear "Sonando ahora" controls, bar quick-chips and a fixed "Qué sigue" column.
+ */
+export function SimpleBoothView({
+  activeTrack,
+  activePlaying,
+  activeLoading,
+  activeError,
+  currentTimeSec,
+  durationSec,
+  originLabel,
+  masterGain,
+  outputOpen,
+  queueCount,
+  pendingRequestsCount,
+  activeBarChip,
+  barChipBusy = false,
+  masterCanvasRef,
+  previewSlot,
+  pulsoSlot,
+  searchContent,
+  localContent,
+  queueContent,
+  requestsContent,
+  onTogglePlay,
+  onSeek,
+  onNextSong,
+  onMasterGainChange,
+  onToggleOutputWindow,
+  onRetryActive,
+  onSelectBarChip
+}: SimpleBoothViewProps): ReactElement {
+  const [libraryTab, setLibraryTab] = useState<'youtube' | 'local'>('youtube');
+  const [rightTab, setRightTab] = useState<'queue' | 'requests'>('queue');
+
+  const effectiveDuration = Math.max(
+    0,
+    durationSec > 0 ? durationSec : activeTrack?.durationSec ?? 0
+  );
+  const sliderMax = Math.max(1, Math.round(effectiveDuration));
+  const sliderVal = Math.min(sliderMax, Math.max(0, Math.round(currentTimeSec)));
+  const cleanTitle = activeTrack ? cleanTrackTitleForOsd(activeTrack.title) || activeTrack.title : '';
+
+  const onTabKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    toggle: () => void
+  ): void => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      toggle();
+    }
+  };
+
+  return (
+    <main
+      aria-label="Vista sencilla"
+      className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,64fr)_minmax(310px,36fr)]"
+    >
+      {/* Left Column (~64%): Sonando ahora + Buscador */}
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
+        {/* Card: Sonando ahora */}
+        <section
+          aria-label="Sonando ahora"
+          className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  activePlaying ? 'bg-danger shadow-[0_0_8px_rgba(255,82,71,0.8)]' : 'bg-faint'
+                }`}
+                aria-hidden="true"
+              />
+              <h2 className="text-sm font-semibold text-ink">Sonando ahora</h2>
+              {originLabel ? (
+                <span className="rounded-full border border-white/[0.08] bg-raised px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+                  {originLabel}
+                </span>
+              ) : null}
+            </div>
+            {pulsoSlot ? <div className="flex items-center gap-2">{pulsoSlot}</div> : null}
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="w-full shrink-0 sm:w-44 xl:w-60">
+              {previewSlot ?? (
+                <StageMirrorPreview
+                  masterCanvasRef={masterCanvasRef}
+                  activeTrack={activeTrack}
+                  outputOpen={outputOpen}
+                />
+              )}
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div className="min-w-0">
+                <p
+                  className="truncate text-base font-semibold leading-snug text-ink xl:text-lg"
+                  title={cleanTitle || 'Sin canción sonando'}
+                >
+                  {cleanTitle || 'Sin canción sonando'}
+                </p>
+                <p className="truncate text-xs text-muted">
+                  {activeTrack
+                    ? activeTrack.channel
+                    : 'Elige una canción abajo o desde la cola'}
+                </p>
+              </div>
+
+              {activeLoading ? (
+                <p role="status" className="inline-flex items-center gap-1.5 text-xs text-live">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                  Cargando canción…
+                </p>
+              ) : null}
+
+              {activeError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs text-danger-soft"
+                >
+                  <span className="min-w-0 flex-1 truncate">{activeError}</span>
+                  <button
+                    type="button"
+                    onClick={onRetryActive}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.12] bg-raised px-2.5 py-1 font-semibold text-ink hover:bg-raised-2 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Intentar otra versión
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Seekable progress bar */}
+              <div className="flex items-center gap-2">
+                <span className="w-10 shrink-0 font-mono-tabular text-[11px] text-ink-soft">
+                  {formatSimpleClock(currentTimeSec)}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={sliderMax}
+                  step={1}
+                  value={sliderVal}
+                  disabled={!activeTrack || effectiveDuration <= 0}
+                  onChange={(e) => onSeek(Number(e.target.value))}
+                  aria-label="Progreso de la canción"
+                  className="min-w-0 flex-1 accent-live disabled:opacity-40 cursor-pointer"
+                />
+                <span className="w-10 shrink-0 text-right font-mono-tabular text-[11px] text-faint">
+                  {formatSimpleClock(effectiveDuration)}
+                </span>
+              </div>
+
+              {/* Primary action controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!activeTrack || activeLoading}
+                  onClick={onTogglePlay}
+                  aria-label={activePlaying ? 'Pausar' : 'Reproducir'}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-live px-3.5 text-xs font-bold text-ground transition-opacity duration-150 hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                >
+                  {activePlaying ? (
+                    <>
+                      <Pause className="h-3.5 w-3.5 fill-current" />
+                      Pausar
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Reproducir
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onNextSong}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-white/[0.08] bg-raised px-3 text-xs font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Siguiente canción
+                </button>
+
+                <div className="flex min-w-[140px] flex-1 items-center gap-2 rounded-md border border-white/[0.06] bg-ground px-2.5 py-1.5">
+                  <Volume2 className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={masterGain}
+                    onChange={(e) => onMasterGainChange(Number(e.target.value))}
+                    aria-label="Volumen"
+                    className="min-w-0 flex-1 accent-ink-2 cursor-pointer"
+                  />
+                  <span className="w-8 shrink-0 text-right font-mono-tabular text-[11px] text-muted">
+                    {Math.round(masterGain * 100)}%
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onToggleOutputWindow}
+                  aria-pressed={outputOpen}
+                  aria-label={outputOpen ? 'Cerrar Pantalla 2' : 'Abrir Pantalla 2'}
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-bold transition-colors duration-150 cursor-pointer ${
+                    outputOpen
+                      ? 'border-live/60 bg-live/15 text-live hover:bg-live/25'
+                      : 'border-white/[0.08] bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
+                  }`}
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                  <span>Pantalla 2</span>
+                  <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-semibold">
+                    {outputOpen ? 'En vivo' : 'Abrir'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Search & local files area */}
+        <section
+          aria-label="Buscar música"
+          className="flex min-h-0 flex-1 flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Origen de música"
+              className="flex items-center gap-1 rounded-lg border border-white/[0.06] bg-ground p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={libraryTab === 'youtube'}
+                onClick={() => setLibraryTab('youtube')}
+                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('local'))}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                  libraryTab === 'youtube' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" />
+                Buscar en YouTube
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={libraryTab === 'local'}
+                onClick={() => setLibraryTab('local')}
+                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('youtube'))}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                  libraryTab === 'local' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
+                }`}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                Archivos del PC
+              </button>
+            </div>
+          </div>
+
+          {libraryTab === 'youtube' ? (
+            <>
+              <div
+                role="group"
+                aria-label="Géneros y listas rápidas"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {SIMPLE_BAR_CHIPS.map((chip) => {
+                  const selected = activeBarChip === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      disabled={barChipBusy}
+                      aria-pressed={selected}
+                      onClick={() => onSelectBarChip(chip)}
+                      className={`rounded-full px-3 py-1 text-xs font-medium transition-colors duration-150 disabled:opacity-60 cursor-pointer ${
+                        selected
+                          ? 'bg-ink text-ground'
+                          : 'bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="min-h-0 flex-1">{searchContent}</div>
+            </>
+          ) : (
+            <div className="min-h-0 flex-1">{localContent}</div>
+          )}
+        </section>
+      </div>
+
+      {/* Right Column (~36%): Qué sigue */}
+      <aside
+        aria-label="Qué sigue"
+        className="flex min-h-0 min-w-0 flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface p-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-ink">Qué sigue</h2>
+          <div
+            role="tablist"
+            aria-label="Cola y pedidos"
+            className="flex items-center gap-1 rounded-lg border border-white/[0.06] bg-ground p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === 'queue'}
+              onClick={() => setRightTab('queue')}
+              onKeyDown={(e) => onTabKeyDown(e, () => setRightTab('requests'))}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                rightTab === 'queue' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
+              }`}
+            >
+              <ListMusic className="h-3.5 w-3.5" />
+              En cola ({queueCount})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === 'requests'}
+              onClick={() => setRightTab('requests')}
+              onKeyDown={(e) => onTabKeyDown(e, () => setRightTab('queue'))}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                rightTab === 'requests' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
+              }`}
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              Pedidos QR ({pendingRequestsCount})
+            </button>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1">
+          {rightTab === 'queue' ? queueContent : requestsContent}
+        </div>
+      </aside>
+    </main>
+  );
+}

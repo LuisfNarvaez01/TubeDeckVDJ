@@ -62,6 +62,14 @@ import { attachKaraokeEngine } from './karaoke/karaokeAudio';
 import { useKaraokeBridge } from './karaoke/useKaraokeBridge';
 import { activeQr, pendingRequestCount, tableLabel, useSongRequestStore } from './store/useSongRequestStore';
 import { SearchBrowserTab } from './components/SearchBrowserTab';
+import {
+  SimpleBoothView,
+  persistViewMode,
+  readSavedViewMode,
+  type BoothViewMode,
+  type SimpleBarChip,
+  type SimpleBarChipId
+} from './components/SimpleBoothView';
 import { SuggestionsTab } from './components/SuggestionsTab';
 import { SettingsTab } from './components/SettingsTab';
 import { type RgbWaveSample } from './components/ui/RgbWaveformStrip';
@@ -209,7 +217,114 @@ function cacheMetaOf(track: YouTubeTrack): { title: string; channel: string; dur
   };
 }
 
+interface ConnectedSimpleBoothViewProps {
+  outputOpen: boolean;
+  queueCount: number;
+  pendingRequestsCount: number;
+  activeBarChip: SimpleBarChipId;
+  barChipBusy: boolean;
+  masterCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  searchContent: ReactNode;
+  localContent: ReactNode;
+  queueContent: ReactNode;
+  requestsContent: ReactNode;
+  onTogglePlayDeck: (deck: DeckId) => void;
+  onSeekDeck: (deck: DeckId, timeSec: number) => void;
+  onNextSong: () => void;
+  onMasterGainChange: (level: number) => void;
+  onToggleOutputWindow: () => void;
+  onRetryDeck: (deck: DeckId) => void;
+  onSelectBarChip: (chip: SimpleBarChip) => void;
+}
+
+function ConnectedSimpleBoothView({
+  outputOpen,
+  queueCount,
+  pendingRequestsCount,
+  activeBarChip,
+  barChipBusy,
+  masterCanvasRef,
+  searchContent,
+  localContent,
+  queueContent,
+  requestsContent,
+  onTogglePlayDeck,
+  onSeekDeck,
+  onNextSong,
+  onMasterGainChange,
+  onToggleOutputWindow,
+  onRetryDeck,
+  onSelectBarChip
+}: ConnectedSimpleBoothViewProps): ReactElement {
+  const crossfader = useMixerStore((s) => s.crossfader);
+  const masterGain = useMixerStore((s) => s.masterGain);
+  const decks = useDeckStore((s) => s.decks);
+  const requests = useSongRequestStore((s) => s.snapshot.requests);
+
+  const onAirDeck: DeckId = crossfader <= 0.5 ? 'A' : 'B';
+  const otherDeck: DeckId = onAirDeck === 'A' ? 'B' : 'A';
+  const activeDeck: DeckId = decks[onAirDeck].track || !decks[otherDeck].playing ? onAirDeck : otherDeck;
+  const active = decks[activeDeck];
+
+  const matchingRequest = active.track
+    ? requests.find(
+        (r) =>
+          (r.state === 'playing' || r.state === 'queued') &&
+          r.chosenVideoId === active.track?.videoId
+      )
+    : undefined;
+  const originLabel = !active.track
+    ? null
+    : matchingRequest
+      ? `Pedido · ${tableLabel(matchingRequest.table)}${matchingRequest.guest ? ` · ${matchingRequest.guest}` : ''}`
+      : active.track.source === 'local'
+        ? 'Archivo del PC'
+        : 'YouTube';
+
+  return (
+    <SimpleBoothView
+      activeTrack={active.track}
+      activePlaying={active.playing}
+      activeLoading={active.loading}
+      activeError={active.error}
+      currentTimeSec={active.currentTimeSec}
+      durationSec={active.durationSec}
+      originLabel={originLabel}
+      masterGain={masterGain}
+      outputOpen={outputOpen}
+      queueCount={queueCount}
+      pendingRequestsCount={pendingRequestsCount}
+      activeBarChip={activeBarChip}
+      barChipBusy={barChipBusy}
+      masterCanvasRef={masterCanvasRef}
+      searchContent={searchContent}
+      localContent={localContent}
+      queueContent={queueContent}
+      requestsContent={requestsContent}
+      onTogglePlay={() => onTogglePlayDeck(activeDeck)}
+      onSeek={(timeSec) => onSeekDeck(activeDeck, timeSec)}
+      onNextSong={onNextSong}
+      onMasterGainChange={onMasterGainChange}
+      onToggleOutputWindow={onToggleOutputWindow}
+      onRetryActive={() => onRetryDeck(activeDeck)}
+      onSelectBarChip={onSelectBarChip}
+    />
+  );
+}
+
 export function App(): ReactElement {
+  const [viewMode, setViewMode] = useState<BoothViewMode>(readSavedViewMode);
+  const viewModeRef = useRef<BoothViewMode>(viewMode);
+  useEffect(() => {
+    viewModeRef.current = viewMode;
+  }, [viewMode]);
+  const handleViewModeChange = useCallback((next: BoothViewMode) => {
+    setViewMode(next);
+    persistViewMode(next);
+  }, []);
+  const [simpleBarChip, setSimpleBarChip] = useState<SimpleBarChipId>('todos');
+  const [simpleChipBusy, setSimpleChipBusy] = useState(false);
+
   const [activeTab, setActiveTab] = useState<BrowserTab>('search');
   // On-air state per deck (re-renders only when the A/B membership changes)
   const decksPlayingKey = useDeckStore(
@@ -2011,6 +2126,7 @@ export function App(): ReactElement {
         setSettingsDrawerOpen(false);
         return;
       }
+      if (viewModeRef.current === 'simple') return;
       const action = hotkeyManagerRef.current.handleKeyEvent(e);
       if (action) {
         e.preventDefault();
@@ -2102,6 +2218,188 @@ export function App(): ReactElement {
     }
   };
 
+  const handleToggleOutputWindow = useCallback(async () => {
+    if (!window.tubedeckAPI) return;
+    if (settings.outputOpen) {
+      await window.tubedeckAPI.closeOutputWindow();
+      settings.setOutputOpen(false);
+    } else {
+      const res = await window.tubedeckAPI.openOutputWindow(settings.selectedDisplayId, true);
+      if (res.success && res.data) {
+        settings.setOutputOpen(true);
+      }
+    }
+  }, [settings]);
+
+  const handleMasterGainChange = useCallback(
+    async (level: number) => {
+      const { dsp } = await ensureAudioInitialized();
+      dsp.setMasterGain(level);
+      useMixerStore.getState().setMasterGain(level);
+    },
+    [ensureAudioInitialized]
+  );
+
+  const handleSimplePlayNow = useCallback(
+    async (tracks: YouTubeTrack[]) => {
+      const [first, ...rest] = tracks;
+      if (!first) return;
+      if (rest.length > 0) {
+        queueEngineRef.current.enqueueMany(rest, 'user');
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+      }
+      const activeDeck: DeckId = useMixerStore.getState().crossfader <= 0.5 ? 'A' : 'B';
+      const otherDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
+      const decksNow = useDeckStore.getState().decks;
+
+      if (decksNow[activeDeck].playing) {
+        queueEngineRef.current.claimDeckForManualLoad(otherDeck, first);
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+        await loadTrackOntoDeck(otherDeck, first).catch(() => {});
+        if (!useDeckStore.getState().decks[otherDeck].error) {
+          await startUnifiedCrossfade(otherDeck, 3, 'smart-crossfade', true);
+        }
+        return;
+      }
+
+      if (decksNow[otherDeck].playing) {
+        queueEngineRef.current.claimDeckForManualLoad(activeDeck, first);
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+        await loadTrackOntoDeck(activeDeck, first).catch(() => {});
+        if (!useDeckStore.getState().decks[activeDeck].error) {
+          await startUnifiedCrossfade(activeDeck, 3, 'smart-crossfade', true);
+        }
+        return;
+      }
+
+      await ensureAudioInitialized();
+      const pos = activeDeck === 'A' ? 0 : 1;
+      dspRef.current?.setCrossfader(pos, useMixerStore.getState().crossfaderCurve);
+      useMixerStore.getState().setCrossfader(pos);
+      await handleLoadToDeck(activeDeck, first);
+      if (!useDeckStore.getState().decks[activeDeck].error) {
+        await handleTogglePlay(activeDeck);
+      }
+    },
+    [ensureAudioInitialized, handleLoadToDeck, handleTogglePlay, libraryStore, loadTrackOntoDeck, startUnifiedCrossfade]
+  );
+
+  const handleSimpleNextSong = useCallback(async () => {
+    const activeDeck: DeckId = useMixerStore.getState().crossfader <= 0.5 ? 'A' : 'B';
+    const otherDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
+    const decksNow = useDeckStore.getState().decks;
+
+    const transitionToOther = async (): Promise<void> => {
+      if (decksNow[activeDeck].playing) {
+        await startUnifiedCrossfade(otherDeck, 3, 'smart-crossfade', true);
+      } else {
+        await ensureAudioInitialized();
+        const pos = otherDeck === 'A' ? 0 : 1;
+        dspRef.current?.setCrossfader(pos, useMixerStore.getState().crossfaderCurve);
+        useMixerStore.getState().setCrossfader(pos);
+        if (!useDeckStore.getState().decks[otherDeck].playing) {
+          await handleTogglePlay(otherDeck);
+        }
+      }
+    };
+
+    if (decksNow[otherDeck].track && !decksNow[otherDeck].error) {
+      await transitionToOther();
+      return;
+    }
+
+    const nextItem = queueEngineRef.current.getQueue().find((q) => q.status !== 'failed');
+    if (nextItem) {
+      const dequeued = queueEngineRef.current.dequeueById(nextItem.queueId);
+      libraryStore.setQueue(queueEngineRef.current.getQueue());
+      if (!dequeued) return;
+      await loadTrackOntoDeck(otherDeck, dequeued.track).catch(() => {});
+      if (!useDeckStore.getState().decks[otherDeck].error) {
+        await transitionToOther();
+      }
+      return;
+    }
+
+    const seedTrack = decksNow[activeDeck].track;
+    if (seedTrack && window.tubedeckAPI) {
+      const existingIds = [
+        seedTrack.videoId,
+        ...queueEngineRef.current.getQueue().map((q) => q.track.videoId),
+        ...queueEngineRef.current.getDismissedVideoIds()
+      ];
+      const res = await (window.tubedeckAPI.getRecommendedTracks
+        ? window.tubedeckAPI.getRecommendedTracks(seedTrack.videoId, existingIds, seedTrack.title)
+        : window.tubedeckAPI.getRelatedTracks(seedTrack.videoId, existingIds));
+      const fresh = res.success ? queueEngineRef.current.filterFreshSuggestions(res.data) : [];
+      if (fresh.length > 0) {
+        await loadTrackOntoDeck(otherDeck, fresh[0]).catch(() => {});
+        if (!useDeckStore.getState().decks[otherDeck].error) {
+          await transitionToOther();
+        }
+        return;
+      }
+    }
+
+    libraryStore.setAutomixStatusNote('La cola está vacía: busca o agrega una canción.');
+  }, [ensureAudioInitialized, handleTogglePlay, libraryStore, loadTrackOntoDeck, startUnifiedCrossfade]);
+
+  const handleSimpleRetryDeck = useCallback(
+    async (deck: DeckId) => {
+      const track = useDeckStore.getState().decks[deck].track;
+      if (!track) return;
+      let nextTrack = track;
+      if (track.source !== 'local') {
+        await window.tubedeckAPI?.invalidateStream?.(track.videoId);
+        const altRes = await window.tubedeckAPI?.searchYouTube?.(track.title);
+        const alt = altRes?.success
+          ? altRes.data.items.find((item) => item.videoId !== track.videoId)
+          : undefined;
+        if (alt) nextTrack = alt;
+      }
+      queueEngineRef.current.claimDeckForManualLoad(deck, nextTrack);
+      libraryStore.setQueue(queueEngineRef.current.getQueue());
+      await loadTrackOntoDeck(deck, nextTrack).catch(() => {});
+      if (!useDeckStore.getState().decks[deck].error && !useDeckStore.getState().decks[deck].playing) {
+        await handleTogglePlay(deck);
+      }
+    },
+    [handleTogglePlay, libraryStore, loadTrackOntoDeck]
+  );
+
+  const handleSelectBarChip = useCallback(async (chip: SimpleBarChip) => {
+    setSimpleBarChip(chip.id);
+    if (chip.id === 'todos') return;
+    const api = window.tubedeckAPI;
+    if (!api) return;
+    setSimpleChipBusy(true);
+    try {
+      if (chip.id === 'mas-tocadas') {
+        const res = await api.getDjSuggestions?.({ excludeVideoIds: [] });
+        if (res?.success && res.data.suggestions.length > 0) {
+          const sorted = [...res.data.suggestions].sort((a, b) => b.playCount - a.playCount);
+          useLibraryStore.getState().setSearchInput('');
+          useLibraryStore.getState().setSearchResults(sorted);
+          return;
+        }
+        const yt = await api.searchYouTube?.('exitos musica popular');
+        if (yt?.success) {
+          useLibraryStore.getState().setSearchInput('');
+          useLibraryStore.getState().setSearchResults(yt.data.items);
+        }
+        return;
+      }
+      if (chip.query) {
+        useLibraryStore.getState().setSearchInput(chip.query);
+        const yt = await api.searchYouTube?.(chip.query);
+        if (yt?.success) {
+          useLibraryStore.getState().setSearchResults(yt.data.items);
+        }
+      }
+    } finally {
+      setSimpleChipBusy(false);
+    }
+  }, []);
+
   const renderVideoPanel = (part: 'stage' | 'controls', wings?: { left: ReactNode; right: ReactNode }) => (
     <VideoPreviewBar
       part={part}
@@ -2142,21 +2440,7 @@ export function App(): ReactElement {
           void window.tubedeckAPI?.moveOutputToDisplay(id, true);
         }
       }}
-      onToggleOutputWindow={async () => {
-        if (!window.tubedeckAPI) return;
-        if (settings.outputOpen) {
-          await window.tubedeckAPI.closeOutputWindow();
-          settings.setOutputOpen(false);
-        } else {
-          const res = await window.tubedeckAPI.openOutputWindow(
-            settings.selectedDisplayId,
-            true
-          );
-          if (res.success && res.data) {
-            settings.setOutputOpen(true);
-          }
-        }
-      }}
+      onToggleOutputWindow={() => void handleToggleOutputWindow()}
       onOpenFramesDrawer={() => {
         setSettingsDrawerOpen(false);
         setFramesDrawerOpen(true);
@@ -2322,6 +2606,227 @@ export function App(): ReactElement {
     </div>
   );
 
+  const renderSearchTab = (simpleMode = false): ReactElement => (
+    <SearchBrowserTab
+      simpleMode={simpleMode}
+      onLoadToDeck={handleLoadToDeck}
+      onAddToQueue={(tracks) => {
+        queueEngineRef.current.enqueueMany(tracks, 'user');
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+      }}
+      onPlayNow={(tracks) => {
+        if (simpleMode) {
+          void handleSimplePlayNow(tracks);
+          return;
+        }
+        void (async () => {
+          const [first, ...rest] = tracks;
+          if (!first) return;
+          const decksNow = useDeckStore.getState().decks;
+          const deck: DeckId = !decksNow.A.playing ? 'A' : !decksNow.B.playing ? 'B' : 'A';
+          if (rest.length > 0) queueEngineRef.current.enqueueMany(rest, 'user');
+          libraryStore.setQueue(queueEngineRef.current.getQueue());
+          await handleLoadToDeck(deck, first);
+          if (!useDeckStore.getState().decks[deck].error) await handleTogglePlay(deck);
+        })();
+      }}
+      onPlayNextInQueue={handlePlayNextInQueue}
+      onCuePreview={handleCuePreview}
+      crates={crates}
+      onAddToCrate={async (crateId, track) => {
+        await window.tubedeckAPI?.addTrackToCrate(crateId, track);
+        const res = await window.tubedeckAPI?.listCrates();
+        if (res?.success) setCrates(res.data);
+      }}
+    />
+  );
+
+  const renderLocalTab = (simpleMode = false): ReactElement => (
+    <LocalLibraryTab
+      simpleMode={simpleMode}
+      onPickFiles={async () => {
+        const res = await window.tubedeckAPI?.pickLocalFiles();
+        if (res?.success) {
+          libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
+        }
+      }}
+      onPickFolder={async () => {
+        const res = await window.tubedeckAPI?.pickLocalFolder();
+        if (res?.success) {
+          libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
+        }
+      }}
+      onRemoveFolder={async (folderPath) => {
+        const res = await window.tubedeckAPI?.removeLocalFolder(folderPath);
+        if (res?.success) {
+          libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
+        }
+      }}
+      onSaveFolder={async (folderPath) => {
+        const res = await window.tubedeckAPI?.addLocalFolderPath(folderPath);
+        if (res?.success) {
+          libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
+        }
+      }}
+      onLoadToDeck={handleLoadToDeck}
+      onPlayNow={(track) => void handleSimplePlayNow([track])}
+      onAddToQueue={(tracks) => {
+        queueEngineRef.current.enqueueMany(tracks, 'local');
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+      }}
+      onPlayNextInQueue={handlePlayNextInQueue}
+      onCuePreview={handleCuePreview}
+    />
+  );
+
+  const renderRequestsTab = (): ReactElement => (
+    <RequestsTab
+      onApprove={async (req) => {
+        const outcome = await requestBridge.approve(req);
+        const cand = currentCandidate(req);
+        const who = tableLabel(req.table);
+        useSongRequestStore
+          .getState()
+          .setNote(
+            outcome === 'queued'
+              ? `${who}: "${cand?.title ?? req.query}" va a la cola.`
+              : outcome === 'already-played'
+                ? `${who}: esa canción sonó hace menos de una hora. Se rechazó.`
+                : outcome === 'already-queued'
+                  ? `${who}: esa canción ya estaba en la cola. Se rechazó.`
+                  : `${who}: no se pudo aprobar el pedido.`
+          );
+      }}
+      onNextVersion={(req) => requestBridge.nextCandidate(req)}
+      onReject={async (req, reason) => {
+        await requestBridge.reject(req, reason);
+        useSongRequestStore.getState().setNote(null);
+      }}
+      conflictFor={(req) => {
+        const cand = currentCandidate(req);
+        const conflict = cand ? queueEngineRef.current.requestConflict(cand) : null;
+        return conflict === 'queued'
+          ? 'Ya está en la cola'
+          : conflict === 'played'
+            ? 'Sonó hace menos de una hora'
+            : null;
+      }}
+      tableCountFor={(table) => requestBridge.countsFor(table).table}
+      onToggleAutoApprove={async (enabled) => {
+        const res = await window.tubedeckAPI?.setRequestPrefs({ autoApprove: enabled });
+        if (res?.success) useSongRequestStore.getState().setSnapshot(res.data);
+      }}
+      onOpenSettings={() => setSettingsDrawerOpen(true)}
+    />
+  );
+
+  const renderQueueTab = (simpleMode = false): ReactElement => (
+    <QueueTab
+      simpleMode={simpleMode}
+      hideTitle={simpleMode || showRequestsTab}
+      onLoadFromQueue={async (deck, queueId) => {
+        const item = queueEngineRef.current.dequeueById(queueId);
+        if (!item) return;
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+        await handleLoadToDeck(deck, item.track);
+      }}
+      onReorderQueue={(from, to) => {
+        queueEngineRef.current.reorder(from, to);
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+      }}
+      onMoveToNext={(queueId) => {
+        queueEngineRef.current.moveToNext(queueId);
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+      }}
+      onRemoveQueueItem={(queueId) => {
+        const removed = queueEngineRef.current.removeByUser(queueId);
+        if (removed) {
+          libraryStore.setAutomixStatusNote(`Quitada "${removed.track.title}": no volverá a sugerirse en esta sesión.`);
+        }
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+      }}
+      onOpenTasteSetup={() => {
+        setTasteSetupFirstRun(false);
+        setTasteSetupOpen(true);
+      }}
+      onTrackFeedback={(queueId, signal) => {
+        const item = queueEngineRef.current.getQueue().find((q) => q.queueId === queueId);
+        if (!item) return;
+        sendFeedback(item.track, signal);
+        if (signal !== 'like') queueEngineRef.current.invalidateRadioPool();
+        if (signal === 'dislike') {
+          queueEngineRef.current.remove(queueId);
+          libraryStore.setAutomixStatusNote(
+            `Quitada "${item.track.title}". La radio pondrá menos canciones así.`
+          );
+        } else if (signal === 'block-channel') {
+          const channel = item.track.channel;
+          for (const q of queueEngineRef.current.getQueue()) {
+            if (q.source === 'youtube-radio' && q.track.channel === channel) {
+              queueEngineRef.current.remove(q.queueId);
+            }
+          }
+          libraryStore.setAutomixStatusNote(`No se recomendará más ${channel}.`);
+        } else {
+          libraryStore.setAutomixStatusNote(`Anotado: te gusta "${item.track.title}".`);
+        }
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+      }}
+      onClearQueue={() => {
+        queueEngineRef.current.clear();
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+        libraryStore.setAutomixStatusNote('Cola limpiada por completo.');
+      }}
+      onInterleaveQueue={() => {
+        queueEngineRef.current.interleaveBySource();
+        libraryStore.setQueue(queueEngineRef.current.getQueue());
+        libraryStore.setAutomixStatusNote('Cola intercalada entre Local y YouTube.');
+      }}
+      onToggleAutomix={(enabled) => {
+        libraryStore.setAutomixEnabled(enabled);
+        libraryStore.setAutomixStatusNote(null);
+      }}
+      onToggleAutoRadio={(enabled) => {
+        libraryStore.setAutoRadioEnabled(enabled);
+      }}
+      onFadeTypeChange={(ft) => libraryStore.setAutomixFadeType(ft)}
+      onFadeDurationChange={(sec) => libraryStore.setAutomixFadeDurationSec(sec)}
+      onPreloadModeChange={(mode) => libraryStore.setPreloadMode(mode)}
+      onFetchSuggestionsNow={async () => {
+        const activeDeck: DeckId = useMixerStore.getState().crossfader <= 0.5 ? 'A' : 'B';
+        const seedTrack =
+          useDeckStore.getState().decks[activeDeck].track ??
+          useDeckStore.getState().decks[activeDeck === 'A' ? 'B' : 'A'].track;
+        if (!seedTrack || !window.tubedeckAPI) {
+          libraryStore.setAutomixStatusNote(
+            simpleMode
+              ? 'Pon primero una canción para pedir recomendaciones.'
+              : 'Carga primero una pista en Deck A o B para pedir recomendaciones.'
+          );
+          return;
+        }
+        const existingIds = [
+          seedTrack.videoId,
+          ...queueEngineRef.current.getQueue().map((q) => q.track.videoId),
+          ...queueEngineRef.current.getDismissedVideoIds()
+        ];
+        const res = await (window.tubedeckAPI.getRecommendedTracks
+          ? window.tubedeckAPI.getRecommendedTracks(seedTrack.videoId, existingIds, seedTrack.title)
+          : window.tubedeckAPI.getRelatedTracks(seedTrack.videoId, existingIds));
+        const fresh = res.success ? queueEngineRef.current.filterFreshSuggestions(res.data) : [];
+        if (fresh.length > 0) {
+          queueEngineRef.current.enqueueMany(fresh.slice(0, 3), 'youtube-radio');
+          libraryStore.setQueue(queueEngineRef.current.getQueue());
+          libraryStore.setAutomixStatusNote(
+            `Se agregaron ${Math.min(3, fresh.length)} canciones recomendadas.`
+          );
+        } else if (res.success) {
+          libraryStore.setAutomixStatusNote('No hay sugerencias nuevas por ahora: prueba con otra canción sonando.');
+        }
+      }}
+    />
+  );
+
   const upd = settings.updaterStatus;
   const nextQueuedItem = libraryStore.queue[0] ?? null;
   const frameEnabled = Boolean(
@@ -2351,19 +2856,56 @@ export function App(): ReactElement {
             v{__APP_VERSION__}
           </span>
 
-          <select
-            aria-label="Calidad Video Global"
-            value={settings.videoQuality}
-            onChange={(e) => handleVideoQualityChange(e.target.value as VideoQualityPreference)}
-            title="Calidad de video YouTube global (Auto evita congelamientos)"
-            className="rounded border border-white/[0.06] bg-ground px-2 py-1 text-[10px] text-ink focus:border-white/25 focus:outline-none cursor-pointer"
+          <div
+            role="radiogroup"
+            aria-label="Vista"
+            className="flex items-center gap-0.5 rounded-md border border-white/[0.06] bg-ground p-0.5"
           >
-            <option value="auto">Video Auto (Fluido 720p)</option>
-            <option value="720p">720p HD</option>
-            <option value="480p">480p Ligero</option>
-            <option value="360p">360p Internet Lento</option>
-            <option value="1080p">1080p Máxima</option>
-          </select>
+            <span className="px-1.5 text-[10px] font-semibold text-faint">Vista:</span>
+            {(
+              [
+                ['dj', 'DJ'],
+                ['simple', 'Sencilla']
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={viewMode === mode}
+                onClick={() => handleViewModeChange(mode)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    handleViewModeChange(viewMode === 'dj' ? 'simple' : 'dj');
+                  }
+                }}
+                className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
+                  viewMode === mode
+                    ? 'bg-raised-2 text-ink ring-1 ring-white/[0.12]'
+                    : 'text-muted hover:text-ink-soft'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {viewMode === 'dj' ? (
+            <select
+              aria-label="Calidad Video Global"
+              value={settings.videoQuality}
+              onChange={(e) => handleVideoQualityChange(e.target.value as VideoQualityPreference)}
+              title="Calidad de video YouTube global (Auto evita congelamientos)"
+              className="rounded border border-white/[0.06] bg-ground px-2 py-1 text-[10px] text-ink focus:border-white/25 focus:outline-none cursor-pointer"
+            >
+              <option value="auto">Video Auto (Fluido 720p)</option>
+              <option value="720p">720p HD</option>
+              <option value="480p">480p Ligero</option>
+              <option value="360p">360p Internet Lento</option>
+              <option value="1080p">1080p Máxima</option>
+            </select>
+          ) : null}
         </div>
 
         {/* Center: Up Next banner + CUE preview stop + quality downgrade notice */}
@@ -2436,40 +2978,44 @@ export function App(): ReactElement {
         <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
           <AccountWarning />
           <MessagesCenter />
-          <RecordButton
-            recording={recording}
-            getElapsedSec={getRecordingElapsed}
-            onStart={(kind) => void handleStartRecording(kind)}
-            onStop={() => void handleStopRecording()}
-            lastSavedPath={recordingSavedPath}
-            onReveal={(p) => void window.tubedeckAPI.revealMixRecording(p)}
-            onDismissSaved={() => {
-              setRecordingSavedPath(null);
-              setRecordingError(null);
-            }}
-            error={recordingError}
-          />
-          <span
-            className={`hidden xl:inline-flex items-center gap-1 rounded border border-white/[0.06] px-2 py-0.5 font-semibold ${
-              libraryStore.automixEnabled
-                ? 'bg-live/15 text-live'
-                : 'bg-ground text-faint'
-            }`}
-          >
-            <Sparkles className="h-3 w-3" />
-            Automix
-          </span>
+          {viewMode === 'dj' ? (
+            <>
+              <RecordButton
+                recording={recording}
+                getElapsedSec={getRecordingElapsed}
+                onStart={(kind) => void handleStartRecording(kind)}
+                onStop={() => void handleStopRecording()}
+                lastSavedPath={recordingSavedPath}
+                onReveal={(p) => void window.tubedeckAPI.revealMixRecording(p)}
+                onDismissSaved={() => {
+                  setRecordingSavedPath(null);
+                  setRecordingError(null);
+                }}
+                error={recordingError}
+              />
+              <span
+                className={`hidden xl:inline-flex items-center gap-1 rounded border border-white/[0.06] px-2 py-0.5 font-semibold ${
+                  libraryStore.automixEnabled
+                    ? 'bg-live/15 text-live'
+                    : 'bg-ground text-faint'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+                Automix
+              </span>
 
-          <span
-            className={`hidden xl:inline-flex items-center gap-1 rounded border border-white/[0.06] px-2 py-0.5 font-semibold ${
-              libraryStore.autoRadioEnabled
-                ? 'bg-raised text-ink-soft'
-                : 'bg-ground text-faint'
-            }`}
-          >
-            <Radio className="h-3 w-3" />
-            Radio
-          </span>
+              <span
+                className={`hidden xl:inline-flex items-center gap-1 rounded border border-white/[0.06] px-2 py-0.5 font-semibold ${
+                  libraryStore.autoRadioEnabled
+                    ? 'bg-raised text-ink-soft'
+                    : 'bg-ground text-faint'
+                }`}
+              >
+                <Radio className="h-3 w-3" />
+                Radio
+              </span>
+            </>
+          ) : null}
 
           <span
             className={`inline-flex items-center gap-1 rounded border border-white/[0.06] px-2 py-0.5 font-semibold ${
@@ -2498,37 +3044,41 @@ export function App(): ReactElement {
             </button>
           ) : null}
 
-          <button
-            type="button"
-            aria-label="Mostrar Atajos"
-            aria-pressed={settings.showHotkeys}
-            onClick={() => settings.setShowHotkeys(!settings.showHotkeys)}
-            className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-semibold cursor-pointer ${
-              settings.showHotkeys
-                ? 'border-white/30 bg-raised-2 text-ink'
-                : 'border-white/[0.06] bg-ground text-muted hover:text-ink'
-            }`}
-            title="Mostrar/ocultar teclas rápidas sobre los controles"
-          >
-            <Keyboard className="h-3.5 w-3.5" />
-            KEYS
-          </button>
+          {viewMode === 'dj' ? (
+            <>
+              <button
+                type="button"
+                aria-label="Mostrar Atajos"
+                aria-pressed={settings.showHotkeys}
+                onClick={() => settings.setShowHotkeys(!settings.showHotkeys)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-semibold cursor-pointer ${
+                  settings.showHotkeys
+                    ? 'border-white/30 bg-raised-2 text-ink'
+                    : 'border-white/[0.06] bg-ground text-muted hover:text-ink'
+                }`}
+                title="Mostrar/ocultar teclas rápidas sobre los controles"
+              >
+                <Keyboard className="h-3.5 w-3.5" />
+                KEYS
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsDrawerOpen(false);
-              setFramesDrawerOpen((v) => !v);
-            }}
-            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-semibold cursor-pointer ${
-              framesDrawerOpen || frameEnabled
-                ? 'border-white/30 bg-raised-2 text-ink'
-                : 'border-white/[0.06] bg-ground text-muted hover:text-ink'
-            }`}
-          >
-            <Frame className="h-3.5 w-3.5" />
-            Marcos
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsDrawerOpen(false);
+                  setFramesDrawerOpen((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-semibold cursor-pointer ${
+                  framesDrawerOpen || frameEnabled
+                    ? 'border-white/30 bg-raised-2 text-ink'
+                    : 'border-white/[0.06] bg-ground text-muted hover:text-ink'
+                }`}
+              >
+                <Frame className="h-3.5 w-3.5" />
+                Marcos
+              </button>
+            </>
+          ) : null}
 
           <button
             type="button"
@@ -2577,45 +3127,55 @@ export function App(): ReactElement {
         onRecheck={() => void ytAccess.recheck()}
       />
 
-      {/* Cabin (decks, video, FX, mixer). Scrolls only when the browser dock is enlarged. */}
+      {/* Cabin (decks, video, FX, mixer). Stage stays mounted offscreen in Simple mode so masterCanvasRef never unmounts. */}
       <div
-        className={`flex min-h-0 flex-col gap-2 overflow-y-auto ${dockHeight === null ? '' : 'flex-1'}`}
+        aria-hidden={viewMode === 'simple'}
+        className={
+          viewMode === 'simple'
+            ? 'pointer-events-none fixed bottom-0 right-0 h-px w-px overflow-hidden opacity-[0.001]'
+            : `flex min-h-0 flex-col gap-2 overflow-y-auto ${dockHeight === null ? '' : 'flex-1'}`
+        }
       >
       {/* Stage: Preview A | program on air | Preview B (the broadcast switcher) */}
-        {renderVideoPanel('stage', {
-          left: (
-            <RundownColumn
-              title="Anteriores"
-              emptyText="Aquí aparecerá lo que ya sonó."
-              numbering="previous"
-              tracks={recentOnAir
-                .filter((t) => t.videoId !== deckATrackId && t.videoId !== deckBTrackId)
-                .slice(0, 2)}
-              onLoadToDeck={(d, t) => void handleLoadToDeck(d, t)}
-            />
-          ),
-          right: (
-            <RundownColumn
-              title="Siguientes"
-              emptyText={libraryStore.autoRadioEnabled ? 'La Radio llenará la cola.' : 'La cola está vacía.'}
-              align="end"
-              tracks={libraryStore.queue.slice(0, 2).map((q) => q.track)}
-              onLoadToDeck={(d, t) => void handleLoadToDeck(d, t)}
-              onRemove={(_t, idx) => {
-                const item = libraryStore.queue[idx];
-                if (!item) return;
-                const removed = queueEngineRef.current.removeByUser(item.queueId);
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-                if (removed) {
-                  libraryStore.setAutomixStatusNote(`Quitada "${removed.track.title}": no volverá a sugerirse en esta sesión.`);
-                }
-              }}
-            />
-          )
-        })}
+        {renderVideoPanel(
+          'stage',
+          viewMode === 'dj'
+            ? {
+                left: (
+                  <RundownColumn
+                    title="Anteriores"
+                    emptyText="Aquí aparecerá lo que ya sonó."
+                    numbering="previous"
+                    tracks={recentOnAir
+                      .filter((t) => t.videoId !== deckATrackId && t.videoId !== deckBTrackId)
+                      .slice(0, 2)}
+                    onLoadToDeck={(d, t) => void handleLoadToDeck(d, t)}
+                  />
+                ),
+                right: (
+                  <RundownColumn
+                    title="Siguientes"
+                    emptyText={libraryStore.autoRadioEnabled ? 'La Radio llenará la cola.' : 'La cola está vacía.'}
+                    align="end"
+                    tracks={libraryStore.queue.slice(0, 2).map((q) => q.track)}
+                    onLoadToDeck={(d, t) => void handleLoadToDeck(d, t)}
+                    onRemove={(_t, idx) => {
+                      const item = libraryStore.queue[idx];
+                      if (!item) return;
+                      const removed = queueEngineRef.current.removeByUser(item.queueId);
+                      libraryStore.setQueue(queueEngineRef.current.getQueue());
+                      if (removed) {
+                        libraryStore.setAutomixStatusNote(`Quitada "${removed.track.title}": no volverá a sugerirse en esta sesión.`);
+                      }
+                    }}
+                  />
+                )
+              }
+            : undefined
+        )}
 
       {/* Decks with their platters either side of the mixer */}
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(540px,31%)_minmax(0,1fr)] gap-2">
+      <div className={viewMode === 'simple' ? 'hidden' : 'grid grid-cols-[minmax(0,1fr)_minmax(540px,31%)_minmax(0,1fr)] gap-2'}>
         {renderDeck('A')}
         <MixerCenter
           topSlot={renderVideoPanel('controls')}
@@ -2719,7 +3279,7 @@ export function App(): ReactElement {
             updateDockHeight(null);
           }
         }}
-        className="group -my-1.5 flex h-2 shrink-0 cursor-row-resize items-center justify-center rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+        className={viewMode === 'simple' ? 'hidden' : 'group -my-1.5 flex h-2 shrink-0 cursor-row-resize items-center justify-center rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30'}
       >
         <span className="h-[3px] w-12 rounded-full bg-white/[0.08] transition-colors duration-150 group-hover:bg-white/30 group-focus-visible:bg-white/30" />
       </div>
@@ -2728,9 +3288,13 @@ export function App(): ReactElement {
       <section
         ref={dockSectionRef}
         style={dockHeight === null ? undefined : { height: dockHeight }}
-        className={`flex min-h-0 flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface p-2.5 ${
-          dockHeight === null ? 'min-h-[clamp(200px,34vh,260px)] flex-1 [@media(min-height:900px)]:min-h-[240px]' : 'shrink-0'
-        }`}
+        className={
+          viewMode === 'simple'
+            ? 'hidden'
+            : `flex min-h-0 flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface p-2.5 ${
+                dockHeight === null ? 'min-h-[clamp(200px,34vh,260px)] flex-1 [@media(min-height:900px)]:min-h-[240px]' : 'shrink-0'
+              }`
+        }
       >
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(300px,340px)] gap-2.5 2xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-h-0 min-w-0 flex-col gap-2">
@@ -2772,73 +3336,11 @@ export function App(): ReactElement {
         </div>
 
         <div className="flex-1 min-h-0">
-          {activeTab === 'search' ? (
-            <SearchBrowserTab
-              onLoadToDeck={handleLoadToDeck}
-              onAddToQueue={(tracks) => {
-                queueEngineRef.current.enqueueMany(tracks, 'user');
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-              }}
-              onPlayNow={(tracks) => {
-                void (async () => {
-                  const [first, ...rest] = tracks;
-                  if (!first) return;
-                  const decksNow = useDeckStore.getState().decks;
-                  const deck: DeckId = !decksNow.A.playing ? 'A' : !decksNow.B.playing ? 'B' : 'A';
-                  if (rest.length > 0) queueEngineRef.current.enqueueMany(rest, 'user');
-                  libraryStore.setQueue(queueEngineRef.current.getQueue());
-                  await handleLoadToDeck(deck, first);
-                  if (!useDeckStore.getState().decks[deck].error) await handleTogglePlay(deck);
-                })();
-              }}
-              onPlayNextInQueue={handlePlayNextInQueue}
-              onCuePreview={handleCuePreview}
-              crates={crates}
-              onAddToCrate={async (crateId, track) => {
-                await window.tubedeckAPI?.addTrackToCrate(crateId, track);
-                const res = await window.tubedeckAPI?.listCrates();
-                if (res?.success) setCrates(res.data);
-              }}
-            />
-          ) : null}
+          {viewMode === 'dj' && activeTab === 'search' ? renderSearchTab(false) : null}
 
-          {activeTab === 'local' ? (
-            <LocalLibraryTab
-              onPickFiles={async () => {
-                const res = await window.tubedeckAPI?.pickLocalFiles();
-                if (res?.success) {
-                  libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
-                }
-              }}
-              onPickFolder={async () => {
-                const res = await window.tubedeckAPI?.pickLocalFolder();
-                if (res?.success) {
-                  libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
-                }
-              }}
-              onRemoveFolder={async (folderPath) => {
-                const res = await window.tubedeckAPI?.removeLocalFolder(folderPath);
-                if (res?.success) {
-                  libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
-                }
-              }}
-              onSaveFolder={async (folderPath) => {
-                const res = await window.tubedeckAPI?.addLocalFolderPath(folderPath);
-                if (res?.success) {
-                  libraryStore.setLocalLibrary(res.data.folders, res.data.tracks);
-                }
-              }}
-              onLoadToDeck={handleLoadToDeck}
-              onAddToQueue={(tracks) => {
-                queueEngineRef.current.enqueueMany(tracks, 'local');
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-              }}
-              onPlayNextInQueue={handlePlayNextInQueue}
-              onCuePreview={handleCuePreview}
-            />
-          ) : null}
+          {viewMode === 'dj' && activeTab === 'local' ? renderLocalTab(false) : null}
 
-          {activeTab === 'suggest' ? (
+          {viewMode === 'dj' && activeTab === 'suggest' ? (
             <SuggestionsTab
               onLoadToDeck={handleLoadToDeck}
               onAddToQueue={(tracks) => {
@@ -2850,7 +3352,7 @@ export function App(): ReactElement {
             />
           ) : null}
 
-          {activeTab === 'history' ? (
+          {viewMode === 'dj' && activeTab === 'history' ? (
             <HistoryAndCratesTab
               activeSessionId={activeSessionId}
               onNewSession={async (title) => {
@@ -2937,151 +3439,34 @@ export function App(): ReactElement {
               ) : null}
             </div>
           ) : null}
-          {showRequestsTab && upNextTab === 'requests' ? (
-            <RequestsTab
-              onApprove={async (req) => {
-                const outcome = await requestBridge.approve(req);
-                const cand = currentCandidate(req);
-                const who = tableLabel(req.table);
-                useSongRequestStore
-                  .getState()
-                  .setNote(
-                    outcome === 'queued'
-                      ? `${who}: "${cand?.title ?? req.query}" va a la cola.`
-                      : outcome === 'already-played'
-                        ? `${who}: esa canción sonó hace menos de una hora. Se rechazó.`
-                        : outcome === 'already-queued'
-                          ? `${who}: esa canción ya estaba en la cola. Se rechazó.`
-                          : `${who}: no se pudo aprobar el pedido.`
-                  );
-              }}
-              onNextVersion={(req) => requestBridge.nextCandidate(req)}
-              onReject={async (req, reason) => {
-                await requestBridge.reject(req, reason);
-                useSongRequestStore.getState().setNote(null);
-              }}
-              conflictFor={(req) => {
-                const cand = currentCandidate(req);
-                const conflict = cand ? queueEngineRef.current.requestConflict(cand) : null;
-                return conflict === 'queued'
-                  ? 'Ya está en la cola'
-                  : conflict === 'played'
-                    ? 'Sonó hace menos de una hora'
-                    : null;
-              }}
-              tableCountFor={(table) => requestBridge.countsFor(table).table}
-              onToggleAutoApprove={async (enabled) => {
-                const res = await window.tubedeckAPI?.setRequestPrefs({ autoApprove: enabled });
-                if (res?.success) useSongRequestStore.getState().setSnapshot(res.data);
-              }}
-              onOpenSettings={() => setSettingsDrawerOpen(true)}
-            />
-          ) : (
-            <QueueTab
-              hideTitle={showRequestsTab}
-              onLoadFromQueue={async (deck, queueId) => {
-                const item = queueEngineRef.current.dequeueById(queueId);
-                if (!item) return;
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-                await handleLoadToDeck(deck, item.track);
-              }}
-              onReorderQueue={(from, to) => {
-                queueEngineRef.current.reorder(from, to);
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-              }}
-              onMoveToNext={(queueId) => {
-                queueEngineRef.current.moveToNext(queueId);
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-              }}
-              onRemoveQueueItem={(queueId) => {
-                const removed = queueEngineRef.current.removeByUser(queueId);
-                if (removed) {
-                  libraryStore.setAutomixStatusNote(`Quitada "${removed.track.title}": no volverá a sugerirse en esta sesión.`);
-                }
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-              }}
-              onOpenTasteSetup={() => {
-                setTasteSetupFirstRun(false);
-                setTasteSetupOpen(true);
-              }}
-              onTrackFeedback={(queueId, signal) => {
-                const item = queueEngineRef.current.getQueue().find((q) => q.queueId === queueId);
-                if (!item) return;
-                sendFeedback(item.track, signal);
-                if (signal !== 'like') queueEngineRef.current.invalidateRadioPool();
-                if (signal === 'dislike') {
-                  queueEngineRef.current.remove(queueId);
-                  libraryStore.setAutomixStatusNote(
-                    `Quitada "${item.track.title}". La radio pondrá menos canciones así.`
-                  );
-                } else if (signal === 'block-channel') {
-                  const channel = item.track.channel;
-                  for (const q of queueEngineRef.current.getQueue()) {
-                    if (q.source === 'youtube-radio' && q.track.channel === channel) {
-                      queueEngineRef.current.remove(q.queueId);
-                    }
-                  }
-                  libraryStore.setAutomixStatusNote(`No se recomendará más ${channel}.`);
-                } else {
-                  libraryStore.setAutomixStatusNote(`Anotado: te gusta "${item.track.title}".`);
-                }
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-              }}
-              onClearQueue={() => {
-                queueEngineRef.current.clear();
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-                libraryStore.setAutomixStatusNote('Cola limpiada por completo.');
-              }}
-              onInterleaveQueue={() => {
-                queueEngineRef.current.interleaveBySource();
-                libraryStore.setQueue(queueEngineRef.current.getQueue());
-                libraryStore.setAutomixStatusNote('Cola intercalada entre Local y YouTube.');
-              }}
-              onToggleAutomix={(enabled) => {
-                libraryStore.setAutomixEnabled(enabled);
-                libraryStore.setAutomixStatusNote(null);
-              }}
-              onToggleAutoRadio={(enabled) => {
-                libraryStore.setAutoRadioEnabled(enabled);
-              }}
-              onFadeTypeChange={(ft) => libraryStore.setAutomixFadeType(ft)}
-              onFadeDurationChange={(sec) => libraryStore.setAutomixFadeDurationSec(sec)}
-              onPreloadModeChange={(mode) => libraryStore.setPreloadMode(mode)}
-              onFetchSuggestionsNow={async () => {
-                const activeDeck: DeckId = useMixerStore.getState().crossfader <= 0.5 ? 'A' : 'B';
-                const seedTrack =
-                  useDeckStore.getState().decks[activeDeck].track ??
-                  useDeckStore.getState().decks[activeDeck === 'A' ? 'B' : 'A'].track;
-                if (!seedTrack || !window.tubedeckAPI) {
-                  libraryStore.setAutomixStatusNote(
-                    'Carga primero una pista en Deck A o B para pedir recomendaciones.'
-                  );
-                  return;
-                }
-                const existingIds = [
-                  seedTrack.videoId,
-                  ...queueEngineRef.current.getQueue().map((q) => q.track.videoId),
-                  ...queueEngineRef.current.getDismissedVideoIds()
-                ];
-                const res = await (window.tubedeckAPI.getRecommendedTracks
-                  ? window.tubedeckAPI.getRecommendedTracks(seedTrack.videoId, existingIds, seedTrack.title)
-                  : window.tubedeckAPI.getRelatedTracks(seedTrack.videoId, existingIds));
-                const fresh = res.success ? queueEngineRef.current.filterFreshSuggestions(res.data) : [];
-                if (fresh.length > 0) {
-                  queueEngineRef.current.enqueueMany(fresh.slice(0, 3), 'youtube-radio');
-                  libraryStore.setQueue(queueEngineRef.current.getQueue());
-                  libraryStore.setAutomixStatusNote(
-                    `Radio YT agregó ${Math.min(3, fresh.length)} canciones según tus gustos.`
-                  );
-                } else if (res.success) {
-                  libraryStore.setAutomixStatusNote('No hay sugerencias nuevas por ahora: prueba con otra canción sonando.');
-                }
-              }}
-            />
-          )}
+          {viewMode === 'dj' ? (
+            showRequestsTab && upNextTab === 'requests' ? renderRequestsTab() : renderQueueTab(false)
+          ) : null}
         </aside>
         </div>
       </section>
+
+      {viewMode === 'simple' ? (
+        <ConnectedSimpleBoothView
+          outputOpen={settings.outputOpen}
+          queueCount={libraryStore.queue.length}
+          pendingRequestsCount={pendingRequests}
+          activeBarChip={simpleBarChip}
+          barChipBusy={simpleChipBusy}
+          masterCanvasRef={masterCanvasRef}
+          searchContent={renderSearchTab(true)}
+          localContent={renderLocalTab(true)}
+          queueContent={renderQueueTab(true)}
+          requestsContent={renderRequestsTab()}
+          onTogglePlayDeck={(deck) => void handleTogglePlay(deck)}
+          onSeekDeck={(deck, timeSec) => void handleSeek(deck, timeSec)}
+          onNextSong={() => void handleSimpleNextSong()}
+          onMasterGainChange={(level) => void handleMasterGainChange(level)}
+          onToggleOutputWindow={() => void handleToggleOutputWindow()}
+          onRetryDeck={(deck) => void handleSimpleRetryDeck(deck)}
+          onSelectBarChip={(chip) => void handleSelectBarChip(chip)}
+        />
+      ) : null}
 
       {/* Slide-over Drawer: Marcos y Visuales */}
       {framesDrawerOpen ? (

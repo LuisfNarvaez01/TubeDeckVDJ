@@ -9,6 +9,7 @@ import {
   List,
   ListPlus,
   Loader2,
+  Play,
   Search,
   X
 } from 'lucide-react';
@@ -25,6 +26,7 @@ interface SearchBrowserTabProps {
   onCuePreview?: (track: YouTubeTrack) => void;
   crates?: Crate[];
   onAddToCrate?: (crateId: string, track: YouTubeTrack) => void;
+  simpleMode?: boolean;
 }
 
 type SearchQuickFilter = 'all' | 'karaoke' | 'remix';
@@ -62,7 +64,8 @@ export function SearchBrowserTab({
   onPlayNextInQueue,
   onCuePreview,
   crates = [],
-  onAddToCrate
+  onAddToCrate,
+  simpleMode = false
 }: SearchBrowserTabProps): ReactElement {
   const [targetCrateId, setTargetCrateId] = useState<string>('');
   const [quickFilter, setQuickFilter] = useState<SearchQuickFilter>('all');
@@ -267,72 +270,78 @@ export function SearchBrowserTab({
           </button>
         </div>
 
-        <div className="flex items-center gap-1 text-[11px]">
-          {(
-            [
-              ['all', 'Todo'],
-              ['karaoke', 'Karaoke'],
-              ['remix', 'Remix']
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setQuickFilter(id)}
-              aria-pressed={quickFilter === id}
-              className={`rounded-full px-2.5 py-1 font-medium transition-colors duration-150 cursor-pointer ${
-                quickFilter === id
-                  ? 'bg-ink text-ground'
-                  : 'bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={cycleDurationFilter}
-            aria-pressed={durationFilter !== 'all'}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono-tabular font-medium transition-colors duration-150 cursor-pointer ${
-              durationFilter !== 'all'
-                ? 'bg-ink text-ground'
-                : 'bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
-            }`}
-            title="Filtrar resultados por duración"
-          >
-            <Clock className="h-3 w-3" />
-            {durationFilter === 'all' ? 'Duración' : durationFilter === 'short' ? '≤ 5 min' : '> 5 min'}
-          </button>
-        </div>
-
-        <div className="ml-auto flex items-center gap-1.5">
-          {crates.length > 0 && onAddToCrate ? (
-            <select
-              aria-label="Crate destino"
-              title="Crate donde se agregan las canciones con el botón Crate"
-              value={crateId}
-              onChange={(e) => setTargetCrateId(e.target.value)}
-              className="max-w-32 rounded-md border border-white/[0.06] bg-raised px-1.5 py-1 text-[11px] text-ink"
-            >
-              {crates.map((c) => (
-                <option key={c.id} value={c.id}>
-                  Crate: {c.name}
-                </option>
+        {!simpleMode ? (
+          <>
+            <div className="flex items-center gap-1 text-[11px]">
+              {(
+                [
+                  ['all', 'Todo'],
+                  ['karaoke', 'Karaoke'],
+                  ['remix', 'Remix']
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setQuickFilter(id)}
+                  aria-pressed={quickFilter === id}
+                  className={`rounded-full px-2.5 py-1 font-medium transition-colors duration-150 cursor-pointer ${
+                    quickFilter === id
+                      ? 'bg-ink text-ground'
+                      : 'bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
+                  }`}
+                >
+                  {label}
+                </button>
               ))}
-            </select>
-          ) : null}
-          {filteredResults.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => onAddToQueue(filteredResults)}
-              className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2.5 py-1 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
-            >
-              <ListPlus className="h-3.5 w-3.5" />
-              Todo a Cola
-            </button>
-          ) : null}
-          {viewToggle}
-        </div>
+              <button
+                type="button"
+                onClick={cycleDurationFilter}
+                aria-pressed={durationFilter !== 'all'}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono-tabular font-medium transition-colors duration-150 cursor-pointer ${
+                  durationFilter !== 'all'
+                    ? 'bg-ink text-ground'
+                    : 'bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
+                }`}
+                title="Filtrar resultados por duración"
+              >
+                <Clock className="h-3 w-3" />
+                {durationFilter === 'all' ? 'Duración' : durationFilter === 'short' ? '≤ 5 min' : '> 5 min'}
+              </button>
+            </div>
+
+            <div className="ml-auto flex items-center gap-1.5">
+              {crates.length > 0 && onAddToCrate ? (
+                <select
+                  aria-label="Crate destino"
+                  title="Crate donde se agregan las canciones con el botón Crate"
+                  value={crateId}
+                  onChange={(e) => setTargetCrateId(e.target.value)}
+                  className="max-w-32 rounded-md border border-white/[0.06] bg-raised px-1.5 py-1 text-[11px] text-ink"
+                >
+                  {crates.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Crate: {c.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {filteredResults.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onAddToQueue(filteredResults)}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2.5 py-1 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+                >
+                  <ListPlus className="h-3.5 w-3.5" />
+                  Todo a Cola
+                </button>
+              ) : null}
+              {viewToggle}
+            </div>
+          </>
+        ) : (
+          <div className="ml-auto flex items-center gap-1.5">{viewToggle}</div>
+        )}
       </form>
 
       {error ? (
@@ -448,47 +457,81 @@ export function SearchBrowserTab({
                         Ya sonó
                       </span>
                     ) : null}
-                    {/* Hover / focus actions over the thumbnail */}
-                    <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/55 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                      <button
-                        type="button"
-                        onClick={() => onLoadToDeck('A', track)}
-                        aria-label={`Cargar en Deck A: ${track.title}`}
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-deck-a text-sm font-extrabold text-ground transition-transform duration-150 hover:scale-105 active:scale-[0.97] cursor-pointer"
-                      >
-                        A
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onLoadToDeck('B', track)}
-                        aria-label={`Cargar en Deck B: ${track.title}`}
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-deck-b text-sm font-extrabold text-ground transition-transform duration-150 hover:scale-105 active:scale-[0.97] cursor-pointer"
-                      >
-                        B
-                      </button>
-                      {onCuePreview ? (
+                    {/* Hover / focus actions over the thumbnail (DJ mode) */}
+                    {!simpleMode ? (
+                      <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/55 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
                         <button
                           type="button"
-                          onClick={() => onCuePreview(track)}
-                          aria-label={`Pre-escucha CUE ${track.title}`}
-                          title="Pre-escucha solo en audífonos (PFL)"
-                          className={`flex h-9 w-9 items-center justify-center rounded-full transition-transform duration-150 hover:scale-105 active:scale-[0.97] cursor-pointer ${
-                            isPreviewing ? 'bg-live text-ground' : 'bg-white/90 text-ground'
-                          }`}
+                          onClick={() => onLoadToDeck('A', track)}
+                          aria-label={`Cargar en Deck A: ${track.title}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-full bg-deck-a text-sm font-extrabold text-ground transition-transform duration-150 hover:scale-105 active:scale-[0.97] cursor-pointer"
                         >
-                          {isPreviewing && previewLoading ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Headphones className="h-4 w-4" />
-                          )}
+                          A
                         </button>
-                      ) : null}
-                    </div>
-                    {isPreviewing ? (
+                        <button
+                          type="button"
+                          onClick={() => onLoadToDeck('B', track)}
+                          aria-label={`Cargar en Deck B: ${track.title}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-full bg-deck-b text-sm font-extrabold text-ground transition-transform duration-150 hover:scale-105 active:scale-[0.97] cursor-pointer"
+                        >
+                          B
+                        </button>
+                        {onCuePreview ? (
+                          <button
+                            type="button"
+                            onClick={() => onCuePreview(track)}
+                            aria-label={`Pre-escucha CUE ${track.title}`}
+                            title="Pre-escucha solo en audífonos (PFL)"
+                            className={`flex h-9 w-9 items-center justify-center rounded-full transition-transform duration-150 hover:scale-105 active:scale-[0.97] cursor-pointer ${
+                              isPreviewing ? 'bg-live text-ground' : 'bg-white/90 text-ground'
+                            }`}
+                          >
+                            {isPreviewing && previewLoading ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Headphones className="h-4 w-4" />
+                            )}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {!simpleMode && isPreviewing ? (
                       <span className="absolute inset-x-0 bottom-0 h-0.5 bg-live" aria-hidden="true" />
                     ) : null}
                   </div>
 
+                  {simpleMode ? (
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <div className="min-w-0">
+                        <p
+                          className={`${shelf ? 'line-clamp-1' : 'line-clamp-2'} text-[13px] font-semibold leading-snug text-ink`}
+                          title={track.title}
+                        >
+                          {track.title}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-muted">{track.channel}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => (onPlayNow ? onPlayNow([track]) : onLoadToDeck('A', track))}
+                          aria-label={`Poner ahora: ${track.title}`}
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-live px-2.5 py-1.5 text-[11px] font-bold text-ground transition-opacity duration-150 hover:opacity-90 cursor-pointer"
+                        >
+                          <Play className="h-3 w-3 fill-current" />
+                          Poner ahora
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onAddToQueue([track])}
+                          aria-label={`A la cola: ${track.title}`}
+                          className="inline-flex items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2.5 py-1.5 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+                        >
+                          + A la cola
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                   <div className="flex min-w-0 gap-1">
                     <div className="min-w-0 flex-1">
                       <p
@@ -538,6 +581,7 @@ export function SearchBrowserTab({
                       ) : null}
                     </div>
                   </div>
+                  )}
                 </li>
               );
             })}
@@ -575,6 +619,27 @@ export function SearchBrowserTab({
                       {wasPlayed ? ' · Ya sonó' : ''}
                     </p>
                   </div>
+                  {simpleMode ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => (onPlayNow ? onPlayNow([track]) : onLoadToDeck('A', track))}
+                        aria-label={`Poner ahora: ${track.title}`}
+                        className="inline-flex items-center gap-1 rounded-md bg-live px-2.5 py-1 text-[11px] font-bold text-ground transition-opacity duration-150 hover:opacity-90 cursor-pointer"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        Poner ahora
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddToQueue([track])}
+                        aria-label={`A la cola: ${track.title}`}
+                        className="rounded-md border border-white/[0.08] bg-raised px-2.5 py-1 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+                      >
+                        + A la cola
+                      </button>
+                    </div>
+                  ) : (
                   <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
                     {onCuePreview ? (
                       <button
@@ -639,6 +704,7 @@ export function SearchBrowserTab({
                       B
                     </button>
                   </div>
+                  )}
                 </li>
               );
             })}
