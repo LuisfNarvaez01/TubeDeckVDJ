@@ -27,7 +27,7 @@ test('3.9: drawers, karaoke sencillo y Pulso conservan la reproducción al cambi
     const media = await page.locator('audio, canvas').elementHandles();
     expect(media.length).toBeGreaterThan(0);
     await page.getByRole('radio', { name: 'Sencilla', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Karaoke', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Karaoke en vista sencilla', exact: true })).toBeVisible();
     await page.getByRole('radio', { name: 'DJ', exact: true }).click();
     for (const handle of media) expect(await handle.evaluate((node) => node.isConnected)).toBe(true);
 
