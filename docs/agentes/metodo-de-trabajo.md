@@ -13,7 +13,8 @@ Léelo junto con `AGENTS.md`, que tiene las reglas del proyecto, el diseño y la
 | Rol | Modelo en Antigravity (sugerido) | Hace | No hace |
 |---|---|---|---|
 | **Orquestador** | El más fuerte (Gemini Pro alto, o Claude si está disponible) | Entiende el pedido, pregunta a Luis lo que cambia el diseño, escribe el spec y los briefs, reparte, revisa reportes y 1-2 capturas, une ramas, commit y publicación (con OK de Luis) | Leer código a fondo, escribir código |
-| **Explorador** | Rápido y barato (Gemini Flash) | **Una sola pasada** de mapeo con todos los puntos juntos. Devuelve `archivo:línea` y 1-2 líneas por punto | Editar, opinar sobre diseño |
+| **Evaluador de Plan (Opus)** | Claude Opus (revisión directa del Spec o vía `/swarm`) | Evalúa el Spec y el cumplimiento del método antes de iniciar los Coders; aprueba o pide ajustes | **Nunca escribe código ni implementa archivos** (ahorro estricto de tokens) |
+| **Explorador** | Rápido y barato (Gemini Flash / `flash`) | **Una sola pasada** de mapeo con todos los puntos juntos. Primero consulta `graphify-out/graph.json` si existe. Devuelve `archivo:línea` y 1-2 líneas por punto | Editar, opinar sobre diseño |
 | **Coder** | Intermedio (Gemini Pro normal o Sonnet) | Escribe el código del brief, corre `typecheck`, pruebas y build, y saca capturas | Cambiar el alcance, tocar archivos de otro grupo |
 | **Revisor** | Intermedio, con contexto limpio | Revisa el diff con un enfoque (seguridad, errores de integración, React/UX). Máximo 5-8 hallazgos reales con `archivo:línea` | Corregir: solo reporta |
 
@@ -29,6 +30,7 @@ Regla de oro: **cada agente arranca sin el historial del orquestador.** Todo lo 
    - Reglas comunes.
    - Un bloque por tema (A, B, C…), cada uno con qué hacer, archivos clave citados del mapeo, criterio de "terminado" y pruebas esperadas.
    - Decisiones de Luis, copiadas tal cual.
+3b. **Compuerta de aprobación del Spec (Evaluador Opus).** Ningún Coder arranca ni se crean worktrees hasta que el Evaluador (**Claude Opus**) revise el Spec y el método, verifique vacíos o riesgos y dé su aprobado explícito. Opus solo evalúa planes; **nunca escribe código**.
 4. **Briefs en archivos, no en el chat.**
    - `.superpowers/sdd/<tema>/common.md`: reglas comunes, escritas una sola vez.
    - `X-brief.md` por bloque: cita las líneas que encontró el explorador.
