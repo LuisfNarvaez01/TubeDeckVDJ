@@ -44,6 +44,12 @@ import type {
   SongRequestsSnapshot,
   AccountStatus
 } from '../shared/types';
+import type {
+  VdjDaySummary,
+  VdjHistoryConfig,
+  VdjHistoryEntry,
+  VdjSyncSummary
+} from '../shared/externalHistory';
 
 export interface TubeDeckAPI {
   searchYouTube: (query: string) => Promise<Result<{ items: YouTubeTrack[]; hasMore: boolean }>>;
@@ -187,6 +193,13 @@ export interface TubeDeckAPI {
   signOut: () => Promise<Result<AccountStatus>>;
   openProyectaSignup: () => Promise<Result<void>>;
   printRequestSheet: (tables: number) => Promise<Result<string>>;
+  vdjGetConfig: () => Promise<Result<VdjHistoryConfig>>;
+  vdjSetFolder: (folder: string | null) => Promise<Result<VdjHistoryConfig>>;
+  vdjSetEnabled: (enabled: boolean) => Promise<Result<VdjHistoryConfig>>;
+  vdjPickFolder: () => Promise<Result<VdjHistoryConfig>>;
+  vdjSync: () => Promise<Result<VdjSyncSummary>>;
+  vdjListDays: () => Promise<Result<VdjDaySummary[]>>;
+  vdjGetDay: (day: string) => Promise<Result<VdjHistoryEntry[]>>;
 }
 
 function subscribeChannel<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -324,7 +337,14 @@ const api: TubeDeckAPI = {
   openProyectaSignup: () => ipcRenderer.invoke(IPC_CHANNELS.ACCOUNT_OPEN_SIGNUP),
   setLocalRequestSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.LOCAL_REQUESTS_SETTINGS, patch),
   rotateLocalRequestKey: () => ipcRenderer.invoke(IPC_CHANNELS.LOCAL_REQUESTS_ROTATE_KEY),
-  printRequestSheet: (tables) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_PRINT_SHEET, tables)
+  printRequestSheet: (tables) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_PRINT_SHEET, tables),
+  vdjGetConfig: () => ipcRenderer.invoke(IPC_CHANNELS.VDJ_GET_CONFIG),
+  vdjSetFolder: (folder) => ipcRenderer.invoke(IPC_CHANNELS.VDJ_SET_FOLDER, folder),
+  vdjSetEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.VDJ_SET_ENABLED, enabled),
+  vdjPickFolder: () => ipcRenderer.invoke(IPC_CHANNELS.VDJ_PICK_FOLDER),
+  vdjSync: () => ipcRenderer.invoke(IPC_CHANNELS.VDJ_SYNC),
+  vdjListDays: () => ipcRenderer.invoke(IPC_CHANNELS.VDJ_LIST_DAYS),
+  vdjGetDay: (day) => ipcRenderer.invoke(IPC_CHANNELS.VDJ_GET_DAY, day)
 };
 
 contextBridge.exposeInMainWorld('tubedeckAPI', api);

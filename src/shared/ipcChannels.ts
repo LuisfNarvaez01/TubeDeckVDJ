@@ -112,7 +112,14 @@ export const IPC_CHANNELS = {
   ACCOUNT_SIGN_IN: 'account:sign-in',
   ACCOUNT_SIGN_IN_POS: 'account:sign-in-pos',
   ACCOUNT_SIGN_OUT: 'account:sign-out',
-  ACCOUNT_OPEN_SIGNUP: 'account:open-signup'
+  ACCOUNT_OPEN_SIGNUP: 'account:open-signup',
+  VDJ_GET_CONFIG: 'vdj:get-config',
+  VDJ_SET_FOLDER: 'vdj:set-folder',
+  VDJ_SET_ENABLED: 'vdj:set-enabled',
+  VDJ_PICK_FOLDER: 'vdj:pick-folder',
+  VDJ_SYNC: 'vdj:sync',
+  VDJ_LIST_DAYS: 'vdj:list-days',
+  VDJ_GET_DAY: 'vdj:get-day'
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];

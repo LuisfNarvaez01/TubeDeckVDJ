@@ -13,6 +13,7 @@ import { shiftCamelot } from '../dj/HarmonicKey';
 import { useDeckStore } from '../store/useDeckStore';
 import { useMixerStore } from '../store/useMixerStore';
 import { useLibraryStore } from '../store/useLibraryStore';
+import { VdjHistoryPanel } from './VdjHistoryPanel';
 
 const SMART_CRATES: { kind: SmartCrateKind; label: string; hint: string }[] = [
   { kind: 'match', label: 'Combina con lo que suena', hint: 'Tono Camelot compatible y BPM a ±6 % del deck al aire' },
@@ -46,6 +47,7 @@ export function HistoryAndCratesTab({
   onCancelBatchDownload
 }: HistoryAndCratesTabProps): ReactElement {
   const [sessions, setSessions] = useState<MixSession[]>([]);
+  const [historySource, setHistorySource] = useState<'proyecta' | 'vdj'>('proyecta');
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(activeSessionId);
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [exportNote, setExportNote] = useState<string | null>(null);
@@ -159,29 +161,68 @@ export function HistoryAndCratesTab({
       {/* Left: Mix History + Learned Taste + Batch Offline Download */}
       <div className="flex min-h-0 flex-col gap-2 rounded-lg border border-white/[0.06] bg-ground p-2.5">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="inline-flex items-center gap-1.5 font-semibold text-ink">
-            <History className="h-4 w-4 text-muted" />
-            Historial de Mixes y Preferencias
-          </h3>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void onNewSession()}
-              className="rounded border border-white/[0.1] bg-raised px-2 py-1 text-[11px] font-semibold text-ink hover:bg-raised-2 cursor-pointer"
+          <div className="flex items-center gap-2">
+            <h3 className="inline-flex items-center gap-1.5 font-semibold text-ink">
+              <History className="h-4 w-4 text-muted" />
+              Historial
+            </h3>
+            <div
+              role="group"
+              aria-label="Fuente del historial"
+              className="inline-flex rounded-md border border-white/[0.08] bg-surface p-0.5 text-[11px]"
             >
-              Nueva Sesión
-            </button>
-            {activeSessionId ? (
               <button
                 type="button"
-                onClick={() => void onEndActiveSession()}
-                className="rounded border border-white/[0.06] bg-raised px-2 py-1 text-[11px] text-muted hover:text-ink cursor-pointer"
+                aria-pressed={historySource === 'proyecta'}
+                onClick={() => setHistorySource('proyecta')}
+                className={`rounded px-2 py-0.5 font-medium cursor-pointer ${
+                  historySource === 'proyecta'
+                    ? 'bg-raised-2 text-ink'
+                    : 'text-muted hover:text-ink'
+                }`}
               >
-                Cerrar Activa
+                Sesiones de Proyecta
               </button>
-            ) : null}
+              <button
+                type="button"
+                aria-pressed={historySource === 'vdj'}
+                onClick={() => setHistorySource('vdj')}
+                className={`rounded px-2 py-0.5 font-medium cursor-pointer ${
+                  historySource === 'vdj'
+                    ? 'bg-raised-2 text-deck-a'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                Historial VirtualDJ
+              </button>
+            </div>
           </div>
+          {historySource === 'proyecta' ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void onNewSession()}
+                className="rounded border border-white/[0.1] bg-raised px-2 py-1 text-[11px] font-semibold text-ink hover:bg-raised-2 cursor-pointer"
+              >
+                Nueva Sesión
+              </button>
+              {activeSessionId ? (
+                <button
+                  type="button"
+                  onClick={() => void onEndActiveSession()}
+                  className="rounded border border-white/[0.06] bg-raised px-2 py-1 text-[11px] text-muted hover:text-ink cursor-pointer"
+                >
+                  Cerrar Activa
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
+
+        {historySource === 'vdj' ? (
+          <VdjHistoryPanel onAddTracksToQueue={onAddTracksToQueue} />
+        ) : (
+          <>
 
         {/* Learned Taste Profile Summary */}
         {tasteProfile && tasteProfile.totalPlays > 0 ? (
@@ -353,6 +394,8 @@ export function HistoryAndCratesTab({
             ))
           )}
         </div>
+          </>
+        )}
       </div>
 
       {/* Right: Crates */}
