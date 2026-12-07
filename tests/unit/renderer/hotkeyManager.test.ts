@@ -2,6 +2,16 @@ import { describe, it, expect } from 'vitest';
 import { HotkeyManager } from '../../../src/renderer/controllers/HotkeyManager';
 
 describe('HotkeyManager', () => {
+  it('leaves dialog buttons and already-handled keys to their controls', () => {
+    const manager = new HotkeyManager();
+    const dialog = document.createElement('aside');
+    dialog.setAttribute('role', 'dialog');
+    const button = document.createElement('button');
+    dialog.append(button);
+    expect(manager.handleKeyEvent({ code: 'Space', shiftKey: false, ctrlKey: false, altKey: false, target: button })).toBeNull();
+    expect(manager.handleKeyEvent({ code: 'ArrowRight', shiftKey: false, ctrlKey: false, altKey: false, target: button })).toBeNull();
+    expect(manager.handleKeyEvent({ code: 'Space', shiftKey: false, ctrlKey: false, altKey: false, target: null, defaultPrevented: true })).toBeNull();
+  });
   it('maps DJ keyboard shortcuts and ignores events inside text inputs', () => {
     const manager = new HotkeyManager();
     const divTarget = { tagName: 'DIV', isContentEditable: false } as unknown as EventTarget;

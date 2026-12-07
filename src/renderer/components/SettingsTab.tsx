@@ -299,6 +299,20 @@ export function SettingsTab({
                   .join(' | ') || 'Detectando...'}
               </div>
             </div>
+            <div className="rounded-lg border border-white/[0.06] bg-ground p-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.overlayConfig.bassGlowEnabled ?? true}
+                aria-label="Viñeta reactiva en Pantalla 2"
+                onClick={() => settings.setBassGlowEnabled(!(settings.overlayConfig.bassGlowEnabled ?? true))}
+                className="flex w-full items-center justify-between gap-3 rounded px-1 py-1 text-left text-xs text-ink"
+              >
+                <span>Viñeta reactiva en Pantalla 2</span>
+                <span className="text-muted">{(settings.overlayConfig.bassGlowEnabled ?? true) ? 'Activada' : 'Apagada'}</span>
+              </button>
+              <p className="mt-1 text-[11px] text-muted">Un borde neutro muy sutil que sigue el bajo. Solo en movimiento completo.</p>
+            </div>
             <MotionLevelSetting />
             <PromosSettings />
           </Stack>

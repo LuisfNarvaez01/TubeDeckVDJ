@@ -54,7 +54,8 @@ export function formatKeyCombo(
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!target) return false;
-  const el = target as { tagName?: string; isContentEditable?: boolean };
+  const el = target as { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => Element | null };
+  if (el.closest?.('[role="dialog"]')) return true;
   if (el.isContentEditable) return true;
   const tag = el.tagName?.toUpperCase();
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -87,9 +88,9 @@ export class HotkeyManager {
   }
 
   handleKeyEvent(
-    e: Pick<KeyboardEvent, 'code' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'target'>
+    e: Pick<KeyboardEvent, 'code' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'target'> & { defaultPrevented?: boolean }
   ): HotkeyAction | null {
-    if (isEditableTarget(e.target)) {
+    if (e.defaultPrevented || isEditableTarget(e.target)) {
       return null;
     }
     const combo = formatKeyCombo(e);

@@ -25,6 +25,7 @@ it('ignores a setting response after unmount', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   vi.stubGlobal('tubedeckAPI', { getSetting: () => new Promise((r) => { resolve = r; }) });
   const { unmount } = renderHook(useMotionPreference);
+  expect(document.documentElement.dataset.motion).toBe('apagado');
   unmount();
   await act(async () => resolve({ success: true, data: 'apagado' }));
   expect(useMotionStore.getState().saved).toBeNull();
