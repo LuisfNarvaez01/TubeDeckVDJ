@@ -30,6 +30,7 @@ import { YouTubeAccessMonitor } from './services/YouTubeAccessMonitor';
 import { YouTubeAuthService } from './services/YouTubeAuthService';
 import { YouTubeSearchService } from './services/YouTubeSearchService';
 import { YtDlpBinaryManager } from './services/YtDlpBinaryManager';
+import { VdjHistoryService } from './services/VdjHistoryService';
 import type { ResolvedStream } from '../shared/types';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -87,6 +88,7 @@ let batchDownloaderService: BatchDownloadService | null = null;
 let recordingService: MixRecordingService | null = null;
 let songRequestsModule: SongRequestsModule | null = null;
 let accountService: LantifyAccountService | null = null;
+let vdjHistoryService: VdjHistoryService | null = null;
 
 function buildContentSecurityPolicy(isDev: boolean): string {
   const scriptSrc = isDev ? "'self' 'unsafe-inline'" : "'self'";
@@ -337,6 +339,16 @@ app.whenReady().then(async () => {
     }
   });
   updaterService = updater;
+  const vdjHistory = new VdjHistoryService(db, {
+    getDocumentsDir: () => {
+      try {
+        return app.getPath('documents');
+      } catch {
+        return null;
+      }
+    }
+  });
+  vdjHistoryService = vdjHistory;
   registerIpcHandlers({
     db,
     search,
@@ -354,6 +366,7 @@ app.whenReady().then(async () => {
     songRequests,
     karaoke,
     account,
+    vdjHistory,
     recordings,
     network,
     mediaCache,
@@ -382,6 +395,7 @@ app.whenReady().then(async () => {
   network.start();
   songRequests.start();
   void account.start();
+  vdjHistory.startBackgroundSync();
   // Re-export cookies (Google rotates them) and find out early if YouTube is blocking us.
   setTimeout(() => {
     void ytAuth
@@ -414,6 +428,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('will-quit', () => {
+  vdjHistoryService?.stopBackgroundSync();
   void recordingService?.stopAll();
   void songRequestsModule?.stop();
   accountService?.dispose();

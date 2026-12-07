@@ -25,6 +25,7 @@ import { SongRequestsCard } from './SongRequestsCard';
 import { PromosSettings } from './PromosSettings';
 import { KaraokeSettings } from './KaraokeSettings';
 import { AccountCard, BoothCard, VenueBrandCard } from './SettingsAccount';
+import { VdjHistorySettings } from './VdjHistorySettings';
 
 interface SettingsTabProps {
   onRefreshAudioDevices: () => void;
@@ -153,6 +154,7 @@ export function SettingsTab({
             <BoothCard />
             <SongRequestsCard />
             <VenueBrandCard />
+            <VdjHistorySettings />
           </Stack>
         ) : null}
 

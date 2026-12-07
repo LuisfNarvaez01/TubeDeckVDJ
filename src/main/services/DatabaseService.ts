@@ -254,6 +254,34 @@ export class DatabaseService {
       );
       `
     );
+
+    this.applyMigration(
+      5,
+      `
+      CREATE TABLE IF NOT EXISTS vdj_history_files (
+        file_path TEXT PRIMARY KEY,
+        day TEXT,
+        mtime_ms INTEGER NOT NULL DEFAULT 0,
+        size_bytes INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS vdj_history_entries (
+        id TEXT PRIMARY KEY,
+        day TEXT NOT NULL,
+        played_at INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        artist TEXT NOT NULL,
+        song_key TEXT NOT NULL,
+        duration_sec REAL NOT NULL DEFAULT 0,
+        bpm REAL,
+        source_path TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_vdj_entries_day ON vdj_history_entries(day);
+      CREATE INDEX IF NOT EXISTS idx_vdj_entries_song_key ON vdj_history_entries(song_key);
+      CREATE INDEX IF NOT EXISTS idx_vdj_entries_source_path ON vdj_history_entries(source_path);
+      `
+    );
   }
 
   private applyMigration(version: number, sql: string): void {
@@ -313,6 +341,32 @@ export class DatabaseService {
     );
     if (autoSave && !this.inTransaction) {
       this.save();
+    }
+  }
+
+  transaction<T>(fn: () => T): T {
+    const db = this.getDbOrThrow();
+    if (this.inTransaction) {
+      return fn();
+    }
+    db.run('BEGIN TRANSACTION;');
+    this.inTransaction = true;
+    try {
+      const result = fn();
+      db.run('COMMIT;');
+      this.inTransaction = false;
+      this.save();
+      return result;
+    } catch (err) {
+      if (this.inTransaction) {
+        try {
+          db.run('ROLLBACK;');
+        } catch {
+          // ignore rollback error
+        }
+        this.inTransaction = false;
+      }
+      throw err;
     }
   }
 

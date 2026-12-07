@@ -38,6 +38,7 @@ import type { KaraokeModule } from '../services/karaoke/karaokeModule';
 import { registerKaraokeHandlers } from './registerKaraokeHandlers';
 import { LOGO_DATA_URL, MAX_LOGO_DATA_URL } from '../services/SongRequestsService';
 import { PROYECTA_SIGNUP_URL, type LantifyAccountService } from '../services/LantifyAccountService';
+import type { VdjHistoryService } from '../services/VdjHistoryService';
 
 const VideoIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/, 'ID de video inválido');
 
@@ -174,6 +175,7 @@ export interface MainServices {
   songRequests?: SongRequestsModule;
   karaoke?: KaraokeModule;
   account?: LantifyAccountService;
+  vdjHistory?: VdjHistoryService;
 }
 
 /** Endpoints served from the media cache through the local proxy (no network needed). */
@@ -1019,7 +1021,75 @@ export function registerIpcHandlers(services: MainServices): void {
       };
     })
   );
+
+  ipcMain.handle(IPC_CHANNELS.VDJ_GET_CONFIG, () =>
+    wrapResult(() => {
+      if (!services.vdjHistory) {
+        return { folder: null, detectedFolder: null, learnEnabled: false, available: false };
+      }
+      return services.vdjHistory.getConfig();
+    })
+  );
+
+  ipcMain.handle(IPC_CHANNELS.VDJ_SET_FOLDER, (_event, rawFolder: unknown) =>
+    wrapResult(async () => {
+      if (!services.vdjHistory) throw new Error('Historial VirtualDJ no disponible');
+      const folder = VdjFolderSchema.parse(rawFolder);
+      return services.vdjHistory.setFolder(folder);
+    })
+  );
+
+  ipcMain.handle(IPC_CHANNELS.VDJ_SET_ENABLED, (_event, rawEnabled: unknown) =>
+    wrapResult(() => {
+      if (!services.vdjHistory) throw new Error('Historial VirtualDJ no disponible');
+      const enabled = z.boolean().parse(rawEnabled);
+      return services.vdjHistory.setLearnEnabled(enabled);
+    })
+  );
+
+  ipcMain.handle(IPC_CHANNELS.VDJ_PICK_FOLDER, () =>
+    wrapResult(async () => {
+      if (!services.vdjHistory) throw new Error('Historial VirtualDJ no disponible');
+      const current = services.vdjHistory.getConfig().folder ?? undefined;
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: 'Seleccionar carpeta History de VirtualDJ',
+        defaultPath: current,
+        properties: ['openDirectory']
+      });
+      if (!canceled && filePaths[0]) {
+        return services.vdjHistory.setFolder(filePaths[0]);
+      }
+      return services.vdjHistory.getConfig();
+    })
+  );
+
+  ipcMain.handle(IPC_CHANNELS.VDJ_SYNC, () =>
+    wrapResult(async () => {
+      if (!services.vdjHistory) {
+        return { folder: null, filesScanned: 0, filesUpdated: 0, entriesImported: 0 };
+      }
+      return services.vdjHistory.syncNow();
+    })
+  );
+
+  ipcMain.handle(IPC_CHANNELS.VDJ_LIST_DAYS, () =>
+    wrapResult(() => {
+      if (!services.vdjHistory) return [];
+      return services.vdjHistory.listDays();
+    })
+  );
+
+  ipcMain.handle(IPC_CHANNELS.VDJ_GET_DAY, (_event, rawDay: unknown) =>
+    wrapResult(() => {
+      const day = VdjDaySchema.parse(rawDay);
+      if (!services.vdjHistory) return [];
+      return services.vdjHistory.getDayEntries(day);
+    })
+  );
 }
+
+const VdjDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida (AAAA-MM-DD)');
+const VdjFolderSchema = z.string().trim().max(1000).nullable();
 
 /** `<base>/<YYYY-MM-DD HHmm> <title>` with characters Windows rejects removed. */
 export function sessionDownloadFolder(base: string, title: string, startedAtMs: number): string {
