@@ -77,6 +77,7 @@ export class KaraokeController {
   private lyricRequest = 0;
   private lines: LrcLine[] = [];
   private offsetMs = 0;
+  private offsetRevision = 0;
   private lyricsStatus: LyricsPlaybackStatus = 'off';
   private bakedLyricsDetected = false;
   private forceShowBaked = false;
@@ -330,6 +331,7 @@ export class KaraokeController {
 
   private async loadLyrics(a: OnAir, forceRefresh = false): Promise<void> {
     const request = ++this.lyricRequest;
+    const offsetRevision = this.offsetRevision;
     this.lyricsFor = a.videoId;
     this.lyricsStatus = 'loading';
     this.plainText = null;
@@ -353,7 +355,7 @@ export class KaraokeController {
 
     if (res.data.found && res.data.synced) {
       this.lines = parseLrc(res.data.synced);
-      this.offsetMs = clampOffsetMs(res.data.offsetMs);
+      if (offsetRevision === this.offsetRevision) this.offsetMs = clampOffsetMs(res.data.offsetMs);
       this.plainText = res.data.plainText ?? null;
       this.layer.setLyrics(this.lines);
       this.lyricsStatus = !this.snap.flags.lyrics ? 'off' : this.lines.length > 0 ? 'synced' : 'not-found';
@@ -362,7 +364,7 @@ export class KaraokeController {
     }
 
     this.lines = [];
-    this.offsetMs = clampOffsetMs(res.data.offsetMs ?? 0);
+    if (offsetRevision === this.offsetRevision) this.offsetMs = clampOffsetMs(res.data.offsetMs ?? 0);
     this.layer.setLyrics([]);
     if (res.data.status === 'plain-only' && res.data.plainText) {
       this.plainText = res.data.plainText;
@@ -403,12 +405,14 @@ export class KaraokeController {
   }
   nudgeOffset(deltaMs: number, setRemote: (videoId: string, ms: number) => Promise<Result<number>>): void {
     if (!this.lastVideoId || this.lines.length === 0) return;
+    this.offsetRevision += 1;
     this.offsetMs = clampOffsetMs(this.offsetMs + deltaMs);
     void setRemote(this.lastVideoId, this.offsetMs);
     this.publishLyrics();
   }
   setOffsetMs(nextMs: number, setRemote: (videoId: string, ms: number) => Promise<Result<number>>): void {
     if (!this.lastVideoId || this.lines.length === 0) return;
+    this.offsetRevision += 1;
     this.offsetMs = clampOffsetMs(nextMs);
     void setRemote(this.lastVideoId, this.offsetMs);
     this.publishLyrics();
@@ -424,6 +428,7 @@ export class KaraokeController {
     }
     const firstNonEmpty = this.lines.find((l) => l.text.trim().length > 0);
     if (!firstNonEmpty) return null;
+    this.offsetRevision += 1;
     this.offsetMs = clampOffsetMs(firstNonEmpty.timeMs - playbackSec * 1000);
     void setRemote(this.lastVideoId, this.offsetMs);
     this.publishLyrics();

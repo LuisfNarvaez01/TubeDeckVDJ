@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { releasePulsoDspOwnership, type PulsoDspOwnership } from '../../../src/renderer/dj/pulso/transitionCurves';
 import {
   evaluatePulsoTransitionCurve,
   resetPulsoDeckDsp,
@@ -13,8 +14,8 @@ import { planPulsoTransition } from '../../../src/renderer/dj/pulso/transitionPl
 describe('Pulso transitionPlanner & transitionCurves', () => {
   it('selects eq-swap for <= 8% BPM delta and neighbour/same genre', () => {
     const plan = planPulsoTransition(
-      { title: 'Cali Pachanguero', channel: 'Grupo Niche', bpm: 100, musicalKey: '8A' },
-      { title: 'Suavemente', channel: 'Elvis Crespo', bpm: 106, musicalKey: '9A' },
+      { title: 'Cali Pachanguero', channel: 'Grupo Niche', bpm: 100, bpmConfidence: 1, musicalKey: '8A' },
+      { title: 'Suavemente', channel: 'Elvis Crespo', bpm: 106, bpmConfidence: 1, musicalKey: '9A' },
       false
     );
     expect(plan.strategy).toBe('eq-swap');
@@ -23,8 +24,8 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
 
   it('selects filter-sweep for 8% < |ΔBPM| <= 12% (10%) on neighbour genres', () => {
     const plan = planPulsoTransition(
-      { title: 'Tusa', channel: 'Karol G', bpm: 100 },
-      { title: 'Despacito', channel: 'Luis Fonsi', bpm: 110 },
+      { title: 'Tusa', channel: 'Karol G', bpm: 100, bpmConfidence: 1 },
+      { title: 'Despacito', channel: 'Luis Fonsi', bpm: 110, bpmConfidence: 1 },
       false
     );
     expect(plan.strategy).toBe('filter-sweep');
@@ -33,16 +34,16 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
 
   it('selects echo-cut for > 12% BPM delta or distant genres', () => {
     const bigBpm = planPulsoTransition(
-      { title: 'Tusa', channel: 'Karol G', bpm: 95 },
-      { title: 'Provenza', channel: 'Karol G', bpm: 120 },
+      { title: 'Tusa', channel: 'Karol G', bpm: 95, bpmConfidence: 1 },
+      { title: 'Provenza', channel: 'Karol G', bpm: 120, bpmConfidence: 1 },
       false
     );
     expect(bigBpm.strategy).toBe('echo-cut');
     expect(bigBpm.durationSec).toBe(3.5);
 
     const distantGenre = planPulsoTransition(
-      { title: 'Bichota', channel: 'Karol G', bpm: 100 },
-      { title: 'Cali Pachanguero', channel: 'Grupo Niche', bpm: 102 },
+      { title: 'Bichota', channel: 'Karol G', bpm: 100, bpmConfidence: 1 },
+      { title: 'Cali Pachanguero', channel: 'Grupo Niche', bpm: 102, bpmConfidence: 1 },
       false
     );
     expect(distantGenre.strategy).toBe('echo-cut');
@@ -52,8 +53,8 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
   it('selects smooth-fade for karaoke, balada, or missing BPM', () => {
     expect(
       planPulsoTransition(
-        { title: 'Tema 1', channel: 'Artista', bpm: 120 },
-        { title: 'Tema 2 (Karaoke)', channel: 'Karaoke', bpm: 120 },
+        { title: 'Tema 1', channel: 'Artista', bpm: 120, bpmConfidence: 1 },
+        { title: 'Tema 2 (Karaoke)', channel: 'Karaoke', bpm: 120, bpmConfidence: 1 },
         true
       ).strategy
     ).toBe('smooth-fade');
@@ -61,7 +62,7 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
     expect(
       planPulsoTransition(
         { title: 'Tema 1', channel: 'Karol G', bpm: null },
-        { title: 'Tema 2', channel: 'Feid', bpm: 100 },
+        { title: 'Tema 2', channel: 'Feid', bpm: 100, bpmConfidence: 1 },
         false
       ).strategy
     ).toBe('smooth-fade');
@@ -107,14 +108,25 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
 
 
 describe('Pulso transition safeguards', () => {
-  const outgoing = { title: 'Tusa', channel: 'Karol G', bpm: 70 };
-  const incoming = { title: 'Provenza', channel: 'Karol G', bpm: 140 };
+  it('releases manual effects without jumping the crossfader or restoring stale settings at completion', () => {
+    const anim: PulsoDspOwnership = { pulsoStrategy: 'echo-cut' };
+    const before = evaluatePulsoTransitionCurve(anim.pulsoStrategy!, 0.4).crossfader;
+    expect(releasePulsoDspOwnership(anim, true)).toBe(true);
+    expect(anim.pulsoDspReleased).toBe(true);
+    expect(evaluatePulsoTransitionCurve(anim.pulsoStrategy!, 0.4).crossfader).toBe(before);
+    expect(releasePulsoDspOwnership(anim, true)).toBe(false);
+    expect(releasePulsoDspOwnership(anim, false)).toBe(false);
+    expect(anim.pulsoStrategy).toBeNull();
+  });
+  const outgoing = { title: 'Tusa', channel: 'Karol G', bpm: 70, bpmConfidence: 1 };
+  const incoming = { title: 'Provenza', channel: 'Karol G', bpm: 140, bpmConfidence: 1 };
   it('matches half/double BPM and obeys smooth preference and low confidence', () => {
     expect(planPulsoTransition(outgoing, incoming).strategy).toBe('eq-swap');
     expect(planPulsoTransition(outgoing, incoming, { transitionMode: 'smooth' }).strategy).toBe('smooth-fade');
     expect(planPulsoTransition({ ...outgoing, bpmConfidence: 0.1 }, incoming).operatorNote).toBe('Fundido sin BPM');
     expect(planPulsoTransition({ ...outgoing, bpm: null }, incoming).strategy).toBe('smooth-fade');
     expect(planPulsoTransition({ ...outgoing, bpmConfidence: null }, incoming).strategy).toBe('smooth-fade');
+    expect(planPulsoTransition({ ...outgoing, bpmConfidence: undefined }, incoming).strategy).toBe('smooth-fade');
     expect(planPulsoTransition({ ...outgoing, bpmConfidence: NaN }, incoming).strategy).toBe('smooth-fade');
   });
   it('restores non-neutral operator settings and releases manual ownership', () => {

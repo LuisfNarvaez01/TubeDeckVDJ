@@ -122,3 +122,24 @@ describe('karaoke style and track lifecycle', () => {
   });
 
 });
+
+
+it.each(['nudge', 'set', 'align'] as const)('preserves manual %s while refreshed lyrics are pending', async (edit) => {
+  let resolve!: (v: Result<KaraokeLyricsResult>) => void;
+  let count = 0;
+  const ctl = controller(() => ++count === 1 ? Promise.resolve(LYRIC) : new Promise(r => { resolve = r; }));
+  ctl.tick(0, SONG);
+  await vi.waitFor(() => expect(ctl.hasLyrics()).toBe(true));
+  ctl.refreshLyrics();
+  const remote = vi.fn(async (_id: string, ms: number) => ({ success: true as const, data: ms }));
+  if (edit === 'nudge') ctl.nudgeOffset(1000, remote);
+  if (edit === 'set') ctl.setOffsetMs(5000, remote);
+  if (edit === 'align') ctl.alignFirstLyricNow(5, remote);
+  const expected = edit === 'nudge' ? 1000 : edit === 'set' ? 5000 : 7000;
+  expect(ctl.getOffsetMs()).toBe(expected);
+  resolve(LYRIC);
+  await vi.waitFor(() => expect(useKaraokeStore.getState().lyricsStatus).toBe('synced'));
+  expect(ctl.getOffsetMs()).toBe(expected);
+  expect(useKaraokeStore.getState().lyrics.offsetMs).toBe(expected);
+  expect(remote).toHaveBeenLastCalledWith(SONG.videoId, expected);
+});

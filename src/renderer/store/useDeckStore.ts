@@ -23,6 +23,8 @@ export interface DeckRuntimeState {
   bufferRatio: number;
   customOsdTitle: string | null;
   bpm: number | null;
+  /** Runtime detection/confirmation only; persisted BPM without evidence stays unknown. */
+  bpmConfidence?: number | null;
   hotCues: HotCue[];
   loop: LoopState | null;
   waveformPeaks: number[] | null;
@@ -62,6 +64,7 @@ function createInitialDeckState(): DeckRuntimeState {
     bufferRatio: 0,
     customOsdTitle: null,
     bpm: null,
+    bpmConfidence: null,
     hotCues: [],
     loop: null,
     waveformPeaks: null,
@@ -89,7 +92,13 @@ export const useDeckStore = create<DeckStore>((set) => ({
     set((state) => ({
       decks: {
         ...state.decks,
-        [deck]: { ...state.decks[deck], ...patch }
+        [deck]: {
+          ...state.decks[deck],
+          ...(patch.track !== undefined && patch.track?.videoId !== state.decks[deck].track?.videoId
+            ? { bpmConfidence: null }
+            : {}),
+          ...patch
+        }
       }
     }))
 }));

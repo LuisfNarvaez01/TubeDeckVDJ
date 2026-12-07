@@ -23,7 +23,7 @@ export const DEFAULT_LYRIC_STYLE: KaraokeLyricStyle = {
   size: 'md',
   position: 'bottom',
   backdrop: 'soft',
-  accent: 'cyan'
+  accent: 'white'
 };
 
 const MODES: readonly KaraokeLyricMode[] = ['clasico', 'cine', 'escenario', 'compacto'];

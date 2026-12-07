@@ -54,3 +54,18 @@ describe('lyrics identity, persistence and refresh', () => {
   });
 
 });
+
+
+it('keeps refreshed lyrics in SQLite when an older lookup completes afterward', async () => {
+  const resolve: Array<(v: ReturnType<typeof response>) => void> = [];
+  const svc = new LyricsService(db, () => new Promise(r => resolve.push(r)));
+  const old = svc.get(Q);
+  const fresh = svc.get({ ...Q, forceRefresh: true });
+  resolve[1](response({ syncedLyrics: '[00:12.00]Nueva' }));
+  expect((await fresh).synced).toContain('Nueva');
+  resolve[0](response({ syncedLyrics: '[00:12.00]Vieja' }));
+  await old;
+  expect((await svc.get(Q)).synced).toContain('Nueva');
+  const reloaded = new LyricsService(db, async () => { throw Error('must use refreshed cache'); });
+  expect((await reloaded.get(Q)).synced).toContain('Nueva');
+});

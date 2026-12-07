@@ -121,6 +121,7 @@ function scoreHit(hit: LrcLibHit, artist: string, track: string, durationSec: nu
 
 export class LyricsService {
   private ready = false;
+  private readonly requestGeneration = new Map<string, number>();
   private readonly inflight = new Map<string, Promise<KaraokeLyricsResult>>();
 
   constructor(
@@ -177,12 +178,17 @@ export class LyricsService {
     }
 
     const key = q.forceRefresh ? `force:${q.videoId}` : q.videoId;
-    const pending = this.inflight.get(key) ?? this.fetchAndStore(q, row?.offset_ms ?? 0);
-    this.inflight.set(key, pending);
+    let pending = this.inflight.get(key);
+    if (!pending) {
+      const generation = (this.requestGeneration.get(q.videoId) ?? 0) + 1;
+      this.requestGeneration.set(q.videoId, generation);
+      pending = this.fetchAndStore(q, row?.offset_ms ?? 0, generation);
+      this.inflight.set(key, pending);
+    }
     try {
       return await pending;
     } finally {
-      this.inflight.delete(key);
+      if (this.inflight.get(key) === pending) this.inflight.delete(key);
     }
   }
 
@@ -197,7 +203,7 @@ export class LyricsService {
     return v;
   }
 
-  private async fetchAndStore(q: LyricsQuery, offsetMs: number): Promise<KaraokeLyricsResult> {
+  private async fetchAndStore(q: LyricsQuery, offsetMs: number, generation: number): Promise<KaraokeLyricsResult> {
     let synced: string | null = null;
     let plainText: string | null = null;
     try {
@@ -210,7 +216,8 @@ export class LyricsService {
     }
     // A nudge made during the lookup must win over the offset captured before the request.
     offsetMs = this.db.queryOne<{ offset_ms: number }>('SELECT offset_ms FROM karaoke_lyrics WHERE video_id = ?', [q.videoId])?.offset_ms ?? offsetMs;
-    this.db.run(
+    // An older lookup may finish after a refresh; only the latest generation owns the cache.
+    if (this.requestGeneration.get(q.videoId) === generation) this.db.run(
       `INSERT INTO karaoke_lyrics (video_id, synced, found, offset_ms, fetched_at, plain_text) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(video_id) DO UPDATE SET synced = excluded.synced, found = excluded.found, fetched_at = excluded.fetched_at, plain_text = excluded.plain_text`,
       [q.videoId, synced, synced ? 1 : 0, offsetMs, this.now(), plainText]

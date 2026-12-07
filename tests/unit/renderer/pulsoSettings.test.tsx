@@ -16,12 +16,13 @@ describe('Pulso settings', () => {
   });
   it('edits and persists all five preferences with accessible controls', () => {
     render(<PulsoSettings />);
+    fireEvent.change(screen.getByLabelText('Perfil de energía'), { target: { value: 'peak' } });
     fireEvent.click(screen.getByLabelText('Saltar el silencio inicial'));
     fireEvent.change(screen.getByLabelText('Máximo de silencio inicial'), { target: { value: '8' } });
     fireEvent.click(screen.getByLabelText('Adelantar la mezcla si el final queda en silencio'));
     fireEvent.change(screen.getByLabelText('Tipo de mezcla'), { target: { value: 'smooth' } });
     fireEvent.change(screen.getByLabelText('Canciones por tanda'), { target: { value: 'short' } });
-    expect(usePulsoStore.getState()).toMatchObject({ smartCueInEnabled: false, maxCueInSec: 8, smartOutroEnabled: false, transitionMode: 'smooth', tandaSize: 'short' });
+    expect(usePulsoStore.getState()).toMatchObject({ energyProfile: 'peak', smartCueInEnabled: false, maxCueInSec: 8, smartOutroEnabled: false, transitionMode: 'smooth', tandaSize: 'short' });
     expect(window.tubedeckAPI.setSetting).toHaveBeenLastCalledWith('pulso.config', expect.objectContaining({ tandaSize: 'short', maxCueInSec: 8 }));
     expect(screen.getByText(/primera reproducción aprende/)).toBeTruthy();
   });

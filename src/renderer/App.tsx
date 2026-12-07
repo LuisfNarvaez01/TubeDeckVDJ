@@ -84,6 +84,7 @@ import { AccountWarning } from './components/AccountGate';
 import { useYouTubeAccess, YouTubeBlockedBanner } from './components/YouTubeAccess';
 import { NetworkBanner, useNetworkStatus } from './components/NetworkStatus';
 import { mergeOverlayConfig, OVERLAY_SETTING_KEY, persistOverlayConfig } from './video/overlayPersistence';
+import { bindOverlaySettings } from './video/bindOverlaySettings';
 import { MixRecorder, type MixRecordingKind } from './audio/MixRecorder';
 import { HotkeyManager, type HotkeyAction } from './controllers/HotkeyManager';
 import { MidiLearnEngine, type MidiLearnMode } from './controllers/MidiLearnEngine';
@@ -113,8 +114,8 @@ import {
   stepSmartOutro,
   type SilenceTrimState
 } from './dj/pulso/silenceTrim';
-import { evaluatePulsoTransitionCurve, hasPulsoManualMixerEdit, capturePulsoDeckSnapshot, restorePulsoDeckSnapshot, type PulsoDeckSnapshot } from './dj/pulso/transitionCurves';
-import { planPulsoTransition, type PulsoTransitionStrategy } from './dj/pulso/transitionPlanner';
+import { evaluatePulsoTransitionCurve, hasPulsoManualMixerEdit, capturePulsoDeckSnapshot, restorePulsoDeckSnapshot, releasePulsoDspOwnership, type PulsoDeckSnapshot } from './dj/pulso/transitionCurves';
+import { bpmConfidenceForEstimate, planPulsoTransition, type PulsoTransitionStrategy } from './dj/pulso/transitionPlanner';
 import { useDeckStore } from './store/useDeckStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isTrackDrag, readDraggedTrack } from './dnd/trackDrag';
@@ -160,6 +161,7 @@ interface CrossfadeAnimationState {
   pulsoStrategy?: PulsoTransitionStrategy | null;
   pulsoEchoActive?: boolean;
   pulsoSnapshots?: Partial<Record<DeckId, PulsoDeckSnapshot>>;
+  pulsoDspReleased?: boolean;
 }
 
 function formatClock(totalSec: number): string {
@@ -563,6 +565,7 @@ export function App(): ReactElement {
   const compositorRef = useRef<WebGLVideoCompositor | null>(null);
   const fxPipelineRef = useRef(new VideoFxPipeline());
   const overlayCompRef = useRef(new OverlayCompositor(1280, 720));
+  useEffect(() => bindOverlaySettings(overlayCompRef.current), []);
   useKaraokeBridge();
   // Karaoke cards (lyrics, singers, score, reactions) are drawn by the overlay on Screen 2
   useEffect(() => {
@@ -789,10 +792,10 @@ export function App(): ReactElement {
     (dsp: AudioDspEngine | null | undefined, manual = false) => {
       const anim = crossfadeAnimRef.current;
       if (!anim?.active || !anim.pulsoStrategy) return;
-      anim.pulsoStrategy = null;
-      anim.pulsoEchoActive = false;
-      restorePulsoDeckSnapshot(dsp, anim.fromDeck, anim.pulsoSnapshots?.[anim.fromDeck]);
-      restorePulsoDeckSnapshot(dsp, anim.toDeck, anim.pulsoSnapshots?.[anim.toDeck]);
+      if (releasePulsoDspOwnership(anim, manual)) {
+        restorePulsoDeckSnapshot(dsp, anim.fromDeck, anim.pulsoSnapshots?.[anim.fromDeck]);
+        restorePulsoDeckSnapshot(dsp, anim.toDeck, anim.pulsoSnapshots?.[anim.toDeck]);
+      }
       if (manual) usePulsoStore.getState().setOperatorNote('Recorte omitido (control manual)');
     },
     []
@@ -842,6 +845,7 @@ export function App(): ReactElement {
       channel: decks[deck].track?.channel,
       artists: decks[deck].track?.artists,
       bpm: decks[deck].bpm,
+      bpmConfidence: decks[deck].bpmConfidence ?? null,
       musicalKey: decks[deck].musicalKey
     });
     return planPulsoTransition(input(fromDeck), input(toDeck), {
@@ -1090,6 +1094,7 @@ export function App(): ReactElement {
         hotCues: [],
         loop: null,
         bpm: null,
+        bpmConfidence: null,
         waveformPeaks: null,
         mainCueSec: 0,
         autoGainDb: 0,
@@ -1228,6 +1233,7 @@ export function App(): ReactElement {
         hotCues: cues,
         loop,
         bpm: savedMeta?.bpm ?? null,
+        bpmConfidence: null,
         waveformPeaks: savedMeta?.waveformPeaks ?? null,
         musicalKey: savedMeta?.musicalKey ?? null,
         beatAnchorSec: savedMeta?.beatOffsetSec ?? null,
@@ -1291,7 +1297,7 @@ export function App(): ReactElement {
         if (cAnim.pulsoStrategy) {
           const curve = evaluatePulsoTransitionCurve(cAnim.pulsoStrategy, rawP);
           eased = curve.crossfader;
-          if (dsp) {
+          if (dsp && !cAnim.pulsoDspReleased) {
             if (cAnim.pulsoStrategy === 'eq-swap') {
               dsp.setEq(cAnim.fromDeck, 'low', curve.outLowDb);
               dsp.setEq(cAnim.toDeck, 'low', curve.inLowDb);
@@ -1446,14 +1452,15 @@ export function App(): ReactElement {
                 }
               }
               if (hist.length > 250) hist.shift();
-              if (hist.length === 150 && !useDeckStore.getState().decks[id].bpm) {
-                const detected = bpmEnginesRef.current[id].detectBpmFromEnergyHistory(hist, 0.04);
+              if (hist.length === 150 && useDeckStore.getState().decks[id].bpmConfidence == null) {
+                const detected = bpmEnginesRef.current[id].estimateBpmFromEnergyHistory(hist, 0.04);
                 if (detected) {
-                  setDeckPatch(id, { bpm: detected });
                   const deckLatest = useDeckStore.getState().decks[id];
-                  cueCtrls?.[id].setTrackGrid(detected, deckLatest.beatAnchorSec, syncs[id].getDuration());
+                  const bpm = deckLatest.bpm ?? detected.bpm;
+                  setDeckPatch(id, { bpm, bpmConfidence: bpmConfidenceForEstimate(bpm, detected) });
+                  cueCtrls?.[id].setTrackGrid(bpm, deckLatest.beatAnchorSec, syncs[id].getDuration());
                   const vid = deckLatest.track?.videoId;
-                  if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm: detected });
+                  if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm });
                 }
               }
             }
@@ -2021,6 +2028,7 @@ export function App(): ReactElement {
       hotCues: [],
       loop: null,
       bpm: null,
+      bpmConfidence: null,
       waveformPeaks: null,
       mainCueSec: 0,
       autoGainDb: 0,
@@ -3012,7 +3020,7 @@ export function App(): ReactElement {
       onTapBpm={(d) => {
         const tapped = bpmEnginesRef.current[d].recordTap(performance.now());
         if (tapped) {
-          setDeckPatch(d, { bpm: tapped });
+          setDeckPatch(d, { bpm: tapped, bpmConfidence: 1 });
           const st = useDeckStore.getState().decks[d];
           cueCtrlsRef.current?.[d].setTrackGrid(tapped, st.beatAnchorSec, st.durationSec);
           const vid = st.track?.videoId;
@@ -3023,7 +3031,7 @@ export function App(): ReactElement {
         const st = useDeckStore.getState().decks[d];
         if (!st.bpm) return;
         const nextBpm = bpmEnginesRef.current[d].adjustHalfDouble(st.bpm, factor);
-        setDeckPatch(d, { bpm: nextBpm });
+        setDeckPatch(d, { bpm: nextBpm, bpmConfidence: 1 });
         cueCtrlsRef.current?.[d].setTrackGrid(nextBpm, st.beatAnchorSec, st.durationSec);
       }}
       onSync={handleSync}

@@ -35,6 +35,21 @@ export interface PulsoDeckSnapshot {
 
 export type PulsoManualControl = 'eq' | 'filter' | 'echo';
 
+export interface PulsoDspOwnership {
+  pulsoStrategy?: PulsoTransitionStrategy | null;
+  pulsoDspReleased?: boolean;
+  pulsoEchoActive?: boolean;
+}
+
+/** Release effects once; a manual edit must preserve the running crossfader curve. */
+export function releasePulsoDspOwnership(state: PulsoDspOwnership, manual: boolean): boolean {
+  const restore = !state.pulsoDspReleased;
+  state.pulsoDspReleased = true;
+  state.pulsoEchoActive = false;
+  if (!manual) state.pulsoStrategy = null;
+  return restore;
+}
+
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 const LOW_CUT_DB = -20;

@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { ENERGY_PROFILE_LABEL, type EnergyProfile } from '../dj/pulso/energyCurve';
 import { usePulsoStore, type PulsoMaxCueInSec, type PulsoTransitionMode, type PulsoTandaSize } from '../store/usePulsoStore';
 
 export function PulsoSettings(): ReactElement {
@@ -9,6 +10,12 @@ export function PulsoSettings(): ReactElement {
       <h3 className="text-sm font-semibold text-ink">Mezclas a tu ritmo</h3>
       <p className="mt-1 text-muted">Estos ajustes se aplican cuando activas Modo Pulso en la cabina.</p>
       <div className="mt-4 grid gap-4">
+        <label className="flex items-center justify-between gap-4">
+          Perfil de energía
+          <select className={selectClass} value={pulso.energyProfile} onChange={(e) => pulso.setEnergyProfile(e.target.value as EnergyProfile)}>
+            {(Object.entries(ENERGY_PROFILE_LABEL) as Array<[EnergyProfile, string]>).map(([profile, label]) => <option key={profile} value={profile}>{label}</option>)}
+          </select>
+        </label>
         <label className="flex items-center justify-between gap-4">
           Saltar el silencio inicial
           <input type="checkbox" checked={pulso.smartCueInEnabled} onChange={(e) => pulso.setSmartCueInEnabled(e.target.checked)} className="accent-live focus-visible:outline-2 focus-visible:outline-live" />

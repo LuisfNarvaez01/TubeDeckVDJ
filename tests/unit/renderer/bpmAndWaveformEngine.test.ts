@@ -37,5 +37,22 @@ describe('BpmAndWaveformEngine', () => {
     expect(Math.max(...peaks)).toBe(1);
     expect(Math.min(...peaks)).toBeGreaterThanOrEqual(0);
   });
+  it('reports normalized evidence for periodic energy and weak evidence for noise', () => {
+    const engine = new BpmAndWaveformEngine();
+    const periodic = Array.from({ length: 400 }, (_, i) => i % 25 === 0 ? 1 : 0.1);
+    const strong = engine.estimateBpmFromEnergyHistory(periodic, 0.02)!;
+    expect(strong.bpm).toBe(120);
+    expect(strong.confidence).toBeCloseTo(1);
+    expect(engine.estimateBpmFromEnergyHistory(periodic.map(n => n * 0.01), 0.02)?.confidence).toBeCloseTo(strong.confidence);
+    let seed = 123;
+    const noise = Array.from({ length: 400 }, () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    });
+    const weak = engine.estimateBpmFromEnergyHistory(noise, 0.02)!;
+    expect(weak.confidence).toBeLessThan(0.3);
+    expect(engine.estimateBpmFromEnergyHistory(Array(150).fill(0.2), 0.04)).toBeNull();
+  });
+
 });
 

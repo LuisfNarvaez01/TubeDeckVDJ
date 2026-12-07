@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, expect, _electron as electron } from '@playwright/test';
+import { openTestAccount } from './accountFixture';
 
 const FORBIDDEN_MEDIA_EXTS = new Set(['.mp4', '.webm', '.m4a', '.mp3']);
 
@@ -49,6 +50,7 @@ test('Dual-window VDJ v2.1 cabin launches cleanly, opens Guide/Marcos/Ajustes dr
     });
 
     await mainPage.waitForLoadState('domcontentloaded');
+    await openTestAccount(app, mainPage);
 
     // 0. First run: the radio taste setup ("10 reference songs") opens and can be skipped
     const tasteDialog = mainPage.getByRole('dialog', { name: 'Ajustar mi radio' });
@@ -106,8 +108,10 @@ test('Dual-window VDJ v2.1 cabin launches cleanly, opens Guide/Marcos/Ajustes dr
     // Test Top Bar Ajustes Drawer
     await mainPage.getByRole('button', { name: 'Ajustes', exact: true }).click();
     await expect(mainPage.getByRole('dialog', { name: 'Ajustes del Sistema' })).toBeVisible();
+    await mainPage.getByRole('button', { name: 'Video y pantallas', exact: true }).click();
     await expect(mainPage.getByText(/Resolución Master \(60 fps\)/i)).toBeVisible();
-    await expect(mainPage.getByText(/Actualizaciones \(GitHub Releases\)/i)).toBeVisible();
+    await mainPage.getByRole('button', { name: 'Acerca de', exact: true }).click();
+    await expect(mainPage.getByRole('button', { name: 'Buscar actualizaciones', exact: true })).toBeVisible();
     await mainPage.getByRole('button', { name: 'Cerrar Ajustes' }).click();
     await expect(mainPage.getByRole('dialog', { name: 'Ajustes del Sistema' })).toBeHidden();
 
@@ -180,6 +184,10 @@ test('Dual-window VDJ v2.1 cabin launches cleanly, opens Guide/Marcos/Ajustes dr
     expect(nonNetworkConsoleErrors).toEqual([]);
   } finally {
     await app.close();
-    fs.rmSync(tempUserDataDir, { recursive: true, force: true });
+    await fs.promises.rm(tempUserDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPERM' && error.code !== 'EBUSY') throw error;
+      // Windows may retain a Chromium profile handle after exit; preserve diagnostics without masking test failures.
+      console.warn(`Perfil temporal retenido por Windows: ${tempUserDataDir}`);
+    });
   }
 });

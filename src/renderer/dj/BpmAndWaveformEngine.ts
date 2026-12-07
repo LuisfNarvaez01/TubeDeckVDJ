@@ -29,6 +29,13 @@ export class BpmAndWaveformEngine {
     energySamples: number[],
     sampleIntervalSec: number
   ): number | null {
+    return this.estimateBpmFromEnergyHistory(energySamples, sampleIntervalSec)?.bpm ?? null;
+  }
+
+  estimateBpmFromEnergyHistory(
+    energySamples: number[],
+    sampleIntervalSec: number
+  ): { bpm: number; confidence: number } | null {
     if (energySamples.length < 30 || sampleIntervalSec <= 0) {
       return null;
     }
@@ -43,6 +50,8 @@ export class BpmAndWaveformEngine {
     let mean = 0;
     for (const s of energySamples) mean += s;
     mean /= energySamples.length;
+    const variance = energySamples.reduce((sum, value) => sum + (value - mean) ** 2, 0);
+    if (variance <= Number.EPSILON * energySamples.length) return null;
 
     let bestLag = -1;
     let bestCorr = -Infinity;
@@ -63,7 +72,18 @@ export class BpmAndWaveformEngine {
 
     if (bestLag <= 0 || bestCorr <= 0) return null;
     const bpm = 60 / (bestLag * sampleIntervalSec);
-    return Number(bpm.toFixed(1));
+    let leftEnergy = 0;
+    let rightEnergy = 0;
+    for (let i = 0; i < energySamples.length - bestLag; i += 1) {
+      leftEnergy += (energySamples[i] - mean) ** 2;
+      rightEnergy += (energySamples[i + bestLag] - mean) ** 2;
+    }
+    // Normalize the selected lag's autocorrelation so confidence is independent of volume.
+    const denominator = Math.sqrt(leftEnergy * rightEnergy);
+    const confidence = denominator > 0
+      ? Math.max(0, Math.min(1, bestCorr * (energySamples.length - bestLag) / denominator))
+      : 0;
+    return { bpm: Number(bpm.toFixed(1)), confidence };
   }
 
   recordTap(timestampMs: number): number | null {

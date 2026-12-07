@@ -47,10 +47,14 @@ function hasReliableBpm(input: PulsoDeckPlanInput): boolean {
   if (typeof input.bpm !== 'number' || !Number.isFinite(input.bpm) || input.bpm <= 0) {
     return false;
   }
-  if (input.bpmConfidence !== undefined) {
-    return typeof input.bpmConfidence === 'number' && Number.isFinite(input.bpmConfidence) && input.bpmConfidence >= MIN_BPM_CONFIDENCE;
-  }
-  return true;
+  return typeof input.bpmConfidence === 'number' && Number.isFinite(input.bpmConfidence) && input.bpmConfidence >= MIN_BPM_CONFIDENCE;
+}
+
+/** Cached tempo needs fresh evidence for the same beat or its half/double interpretation. */
+export function bpmConfidenceForEstimate(bpm: number, estimate: { bpm: number; confidence: number }): number {
+  return normalizedBpmDiffRatio(bpm, estimate.bpm) <= 0.08 && Number.isFinite(estimate.confidence)
+    ? Math.max(0, Math.min(1, estimate.confidence))
+    : 0;
 }
 
 export function planPulsoTransition(

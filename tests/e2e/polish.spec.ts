@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, expect, _electron as electron } from '@playwright/test';
+import { openTestAccount } from './accountFixture';
 
 test('3.9: drawers, karaoke sencillo y Pulso conservan la reproducción al cambiar de vista', async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'proyecta-polish-'));
@@ -13,13 +14,7 @@ test('3.9: drawers, karaoke sencillo y Pulso conservan la reproducción al cambi
     const page = await app.firstWindow();
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.locator('.px-splash').waitFor();
-    // Test-only account event: never needs credentials or changes production auth.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('account:event', {
-      state: 'signed-in', business: { code: 'QA', name: 'Cabina de prueba' },
-      user: { name: 'Prueba', username: 'qa', role: 'admin' }, plan: 'proyecta',
-      subscription: 'ACTIVE', offlineUntil: null, viaPos: false, error: null, businessChoices: null
-    }));
+    await openTestAccount(app, page);
     const taste = page.getByRole('dialog', { name: 'Ajustar mi radio' });
     await expect(taste).toBeVisible();
     await taste.getByRole('button', { name: 'Omitir por ahora' }).click();
@@ -37,7 +32,7 @@ test('3.9: drawers, karaoke sencillo y Pulso conservan la reproducción al cambi
     const close = drawer.getByRole('button', { name: 'Cerrar Ajustes' });
     expect((await close.boundingBox())!.y).toBeGreaterThanOrEqual(48);
     await drawer.getByRole('button', { name: 'Modo Pulso', exact: true }).click();
-    await expect(drawer.getByText('Recorte de silencio al inicio', { exact: false }).first()).toBeVisible();
+    await expect(drawer.getByRole('checkbox', { name: 'Saltar el silencio inicial' })).toBeVisible();
     await drawer.getByRole('button', { name: 'Video y pantallas', exact: true }).click();
     await expect(drawer.getByRole('switch', { name: 'Viñeta reactiva en Pantalla 2' })).toBeVisible();
     await page.keyboard.press('Escape');
@@ -46,6 +41,6 @@ test('3.9: drawers, karaoke sencillo y Pulso conservan la reproducción al cambi
     expect(errors).toEqual([]);
   } finally {
     await app.close();
-    fs.rmSync(profile, { recursive: true, force: true });
+    await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

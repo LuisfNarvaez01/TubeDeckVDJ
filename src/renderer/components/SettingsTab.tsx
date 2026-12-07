@@ -29,6 +29,7 @@ import { KaraokeSettings } from './KaraokeSettings';
 import { AccountCard, BoothCard, VenueBrandCard } from './SettingsAccount';
 import { PulsoSettings } from './PulsoSettings';
 import { VdjHistorySettings } from './VdjHistorySettings';
+import { persistOverlayConfig } from '../video/overlayPersistence';
 
 interface SettingsTabProps {
   onRefreshAudioDevices: () => void;
@@ -305,7 +306,10 @@ export function SettingsTab({
                 role="switch"
                 aria-checked={settings.overlayConfig.bassGlowEnabled ?? true}
                 aria-label="Viñeta reactiva en Pantalla 2"
-                onClick={() => settings.setBassGlowEnabled(!(settings.overlayConfig.bassGlowEnabled ?? true))}
+                onClick={() => {
+                  settings.setBassGlowEnabled(!(settings.overlayConfig.bassGlowEnabled ?? true));
+                  persistOverlayConfig(useSettingsStore.getState().overlayConfig);
+                }}
                 className="flex w-full items-center justify-between gap-3 rounded px-1 py-1 text-left text-xs text-ink"
               >
                 <span>Viñeta reactiva en Pantalla 2</span>

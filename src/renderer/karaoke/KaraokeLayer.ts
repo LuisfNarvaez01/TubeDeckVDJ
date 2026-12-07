@@ -159,7 +159,7 @@ export class KaraokeLayer {
     const lineGap = Math.round(curFontPx * 1.18);
     const nextGap = curLines.length > 0 && nextLines.length > 0 ? Math.round(nextFontPx * 1.25) : 0;
     const contentH = curLines.length * lineGap + (nextLines.length > 0 ? nextGap + Math.round(nextFontPx * 0.4) : 0);
-    const boxH = Math.min(h - safe.safeTop - safe.safeBottom, Math.max(56, padY * 2 + contentH));
+    const boxH = Math.min(h - safe.safeTop - safe.safeBottom, Math.max(76, padY * 2 + contentH + 20));
 
     const widestText = Math.max(nextW, ...curWidths, 180);
     const boxW =
@@ -272,6 +272,9 @@ export class KaraokeLayer {
       ctx.fillText(nextLines[0], cx, nextY, maxTextW);
     }
 
+    ctx.font = '600 12px "Figtree Variable", sans-serif';
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.65)';
+    ctx.fillText('Proyecta · by Lantify', cx, boxY + boxH - 12, maxTextW);
     ctx.restore();
     return true;
   }
