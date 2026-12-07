@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react';
 import { FxRow } from './ui/FxRow';
 import {
   Play,
@@ -17,6 +17,11 @@ import type { DeckId, VideoQualityTier } from '../../shared/types';
 import type { AudioFxId, FxBeatDivision, SamplerPadId } from '../audio/AudioDspEngine';
 import { HARMONIC_LABEL, harmonicMatch, shiftCamelot } from '../dj/HarmonicKey';
 import { useDeckStore } from '../store/useDeckStore';
+import {
+  setDeckPitch,
+  setDeckVocalReduction,
+  useKaraokeAudioStore
+} from '../karaoke/karaokeAudio';
 import { isBotCheckMessage } from './YouTubeAccess';
 import { cleanTrackTitleForOsd } from '../video/OverlayCompositor';
 import { JogWheel } from './ui/JogWheel';
@@ -57,11 +62,18 @@ interface DeckPanelProps {
   onKeyShiftChange?: (deck: DeckId, semitones: number) => void;
   onCustomOsdTitleChange?: (deck: DeckId, customTitle: string | null) => void;
   onHotCueTrigger: (deck: DeckId, slot: number) => void;
+  onHotCueRelease?: (deck: DeckId, slot: number) => void;
   onHotCueClear: (deck: DeckId, slot: number) => void;
+  onHotCueRename?: (deck: DeckId, slot: number, label: string) => void;
   onAutoLoop: (deck: DeckId, beats: 0.5 | 1 | 2 | 4 | 8 | 16) => void;
   onToggleLoopExit: (deck: DeckId) => void;
   onLoopIn: (deck: DeckId) => void;
   onLoopOut: (deck: DeckId) => void;
+  onLoopHalve?: (deck: DeckId) => void;
+  onLoopDouble?: (deck: DeckId) => void;
+  onReloop?: (deck: DeckId) => void;
+  onToggleQuantize?: (deck: DeckId) => void;
+  onToggleSlip?: (deck: DeckId) => void;
   onTapBpm: (deck: DeckId) => void;
   onAdjustBpmHalfDouble: (deck: DeckId, factor: 0.5 | 2) => void;
   onSync: (deck: DeckId) => void;
@@ -69,6 +81,8 @@ interface DeckPanelProps {
   onCueUp?: (deck: DeckId) => void;
   onJogNudge?: (deck: DeckId, multiplier: number) => void;
   onJogScrub?: (deck: DeckId, deltaSec: number) => void;
+  onScratchStart?: (deck: DeckId) => void;
+  onScratchEnd?: (deck: DeckId) => void;
   onBrake?: (deck: DeckId) => void;
   onBeatJump?: (deck: DeckId, beats: number) => void;
   onLoopRollStart?: (deck: DeckId, beats: 0.25 | 0.5 | 1 | 2 | 4) => void;
@@ -120,11 +134,18 @@ export function DeckPanel({
   onKeyShiftChange = () => {},
   onCustomOsdTitleChange = () => {},
   onHotCueTrigger,
+  onHotCueRelease,
   onHotCueClear,
+  onHotCueRename,
   onAutoLoop,
   onToggleLoopExit,
   onLoopIn,
   onLoopOut,
+  onLoopHalve,
+  onLoopDouble,
+  onReloop,
+  onToggleQuantize,
+  onToggleSlip,
   onTapBpm,
   onAdjustBpmHalfDouble,
   onSync,
@@ -132,6 +153,8 @@ export function DeckPanel({
   onCueUp,
   onJogNudge = () => {},
   onJogScrub = () => {},
+  onScratchStart,
+  onScratchEnd,
   onBrake = () => {},
   onBeatJump = () => {},
   onLoopRollStart = () => {},
@@ -152,15 +175,22 @@ export function DeckPanel({
   const showPerformance = layout !== 'strip';
   const deck = useDeckStore((s) => s.decks[deckId]);
   const setDeckPatch = useDeckStore((s) => s.setDeckPatch);
+  const karaokePitch = useKaraokeAudioStore((s) => s.pitch[deckId]);
+  const karaokeVocal = useKaraokeAudioStore((s) => s.vocal[deckId]);
   const [padMode, setPadMode] = useState<PadMode>('hot-cue');
   const [flashingPad, setFlashingPad] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
+  const [renamingCueSlot, setRenamingCueSlot] = useState<number | null>(null);
+  const [cueLabelDraft, setCueLabelDraft] = useState('');
+  const slipCueDownRef = useRef<number | null>(null);
+  const slipCueClickGuardRef = useRef<number | null>(null);
 
   const [feedbackGiven, setFeedbackGiven] = useState<'like' | 'dislike' | null>(null);
 
   useEffect(() => {
     setEditingTitle(false);
+    setRenamingCueSlot(null);
     setFeedbackGiven(null);
   }, [deck.track?.videoId]);
 
@@ -525,6 +555,8 @@ export function DeckPanel({
           accentColor={accent}
           onNudge={(m) => onJogNudge(deckId, m)}
           onScrubDelta={(d) => onJogScrub(deckId, d)}
+          onScratchStart={() => onScratchStart?.(deckId)}
+          onScratchEnd={() => onScratchEnd?.(deckId)}
           onBrake={() => onBrake(deckId)}
         />
 
@@ -636,9 +668,9 @@ export function DeckPanel({
             </div>
           </div>
 
-          {/* Loop strip + Key (Master Tempo) & Key Shift (-6..+6 st) */}
+          {/* Loop strip + Key (Master Tempo) & Real Pitch (-4..+4 st) & Sin voz */}
           <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => onLoopIn(deckId)}
@@ -679,6 +711,66 @@ export function DeckPanel({
                   {beats}
                 </button>
               ))}
+              <button
+                type="button"
+                aria-label="Loop ÷2"
+                onClick={() => onLoopHalve?.(deckId)}
+                className={`rounded border border-white/[0.06] bg-raised px-1.5 py-0.5 font-mono-tabular text-muted hover:bg-raised-2 hover:text-ink cursor-pointer ${
+                  !deck.loop ? 'opacity-50' : ''
+                }`}
+                title="Dividir loop a la mitad (÷2)"
+              >
+                ÷2
+              </button>
+              <button
+                type="button"
+                aria-label="Loop ×2"
+                onClick={() => onLoopDouble?.(deckId)}
+                className={`rounded border border-white/[0.06] bg-raised px-1.5 py-0.5 font-mono-tabular text-muted hover:bg-raised-2 hover:text-ink cursor-pointer ${
+                  !deck.loop ? 'opacity-50' : ''
+                }`}
+                title="Duplicar loop (×2)"
+              >
+                ×2
+              </button>
+              <button
+                type="button"
+                onClick={() => onReloop?.(deckId)}
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                  deck.loop && !deck.loop.active
+                    ? 'border-white/20 bg-raised-2 text-ink'
+                    : 'border-white/[0.06] bg-raised text-muted hover:bg-raised-2 hover:text-ink'
+                } ${!deck.loop ? 'opacity-50' : ''}`}
+                title="Reactivar el último loop guardado (Reloop)"
+              >
+                Reloop
+              </button>
+              <button
+                type="button"
+                aria-pressed={deck.quantizeEnabled}
+                onClick={() => onToggleQuantize?.(deckId)}
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                  deck.quantizeEnabled
+                    ? 'border-live/60 bg-live/15 text-live'
+                    : 'border-white/[0.06] bg-raised text-muted hover:bg-raised-2 hover:text-ink'
+                }`}
+                title="Quantize: ajusta Hot Cues y Loops al beat más cercano"
+              >
+                Q
+              </button>
+              <button
+                type="button"
+                aria-pressed={deck.slipEnabled}
+                onClick={() => onToggleSlip?.(deckId)}
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                  deck.slipEnabled
+                    ? 'border-live/60 bg-live/15 text-live'
+                    : 'border-white/[0.06] bg-raised text-muted hover:bg-raised-2 hover:text-ink'
+                }`}
+                title="Slip Mode: mantiene la reproducción fantasma al usar Loop Roll, Scratch o Hot Cue"
+              >
+                SLIP
+              </button>
             </div>
 
             <div className="flex items-center gap-1 rounded border border-white/[0.06] bg-ground px-1.5 py-0.5">
@@ -697,35 +789,57 @@ export function DeckPanel({
               <button
                 type="button"
                 aria-label={`Key Shift - Deck ${deckId}`}
-                onClick={() =>
-                  onKeyShiftChange(deckId, Math.max(-6, deck.keyShiftSemitones - 1))
-                }
-                className="rounded p-0.5 text-muted hover:text-ink cursor-pointer"
-                title="Bajar 1 semitono"
+                disabled={karaokePitch <= -4}
+                onClick={() => {
+                  const next = Math.max(-4, karaokePitch - 1);
+                  void setDeckPitch(deckId, next);
+                  setDeckPatch(deckId, { keyShiftSemitones: next });
+                  onKeyShiftChange(deckId, next);
+                }}
+                className="rounded p-0.5 text-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+                title="Bajar 1 semitono (mín. -4)"
               >
                 <ChevronLeft className="h-3 w-3" />
               </button>
               <button
                 type="button"
-                onClick={() => onKeyShiftChange(deckId, 0)}
+                onClick={() => {
+                  void setDeckPitch(deckId, 0);
+                  setDeckPatch(deckId, { keyShiftSemitones: 0 });
+                  onKeyShiftChange(deckId, 0);
+                }}
                 className="min-w-8 text-center font-mono-tabular text-[10px] text-ink-soft cursor-pointer"
-                title="Reiniciar Key Shift"
+                title="Reiniciar tono a 0"
               >
-                {deck.keyShiftSemitones > 0
-                  ? `+${deck.keyShiftSemitones}`
-                  : deck.keyShiftSemitones}
-                st
+                {karaokePitch > 0 ? `+${karaokePitch}` : karaokePitch}st
               </button>
               <button
                 type="button"
                 aria-label={`Key Shift + Deck ${deckId}`}
-                onClick={() =>
-                  onKeyShiftChange(deckId, Math.min(6, deck.keyShiftSemitones + 1))
-                }
-                className="rounded p-0.5 text-muted hover:text-ink cursor-pointer"
-                title="Subir 1 semitono"
+                disabled={karaokePitch >= 4}
+                onClick={() => {
+                  const next = Math.min(4, karaokePitch + 1);
+                  void setDeckPitch(deckId, next);
+                  setDeckPatch(deckId, { keyShiftSemitones: next });
+                  onKeyShiftChange(deckId, next);
+                }}
+                className="rounded p-0.5 text-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+                title="Subir 1 semitono (máx. +4)"
               >
                 <ChevronRight className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                aria-pressed={karaokeVocal}
+                onClick={() => setDeckVocalReduction(deckId, !karaokeVocal)}
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                  karaokeVocal
+                    ? 'border-live/60 bg-live/15 text-live'
+                    : 'border-white/[0.06] bg-raised text-muted hover:bg-raised-2 hover:text-ink'
+                }`}
+                title="Reducir la voz de la canción (Sin voz)"
+              >
+                Sin voz
               </button>
             </div>
           </div>
@@ -758,56 +872,152 @@ export function DeckPanel({
         </div>
 
         {padMode === 'hot-cue' ? (
-          <div className="grid grid-cols-8 gap-1">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
-              const cue = deck.hotCues.find((c) => c.slot === slot);
-              const flashKey = `${deckId}-hc-${slot}`;
-              return (
-                <button
-                  key={slot}
-                  type="button"
-                  aria-label={`Hot Cue ${slot}`}
-                  onClick={(e) => {
-                    triggerPadFlash(flashKey);
-                    if (e.shiftKey && cue) {
-                      onHotCueClear(deckId, slot);
-                    } else {
-                      onHotCueTrigger(deckId, slot);
+          <div className="flex flex-col gap-1">
+            {renamingCueSlot !== null ? (
+              <div
+                role="dialog"
+                aria-label={`Renombrar Hot Cue ${renamingCueSlot}`}
+                className="flex items-center gap-1.5 rounded-md border border-white/[0.12] bg-surface px-2 py-1 text-[11px]"
+              >
+                <span className="font-mono-tabular text-muted">Cue {renamingCueSlot}:</span>
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={16}
+                  aria-label={`Nombre Hot Cue ${renamingCueSlot}`}
+                  value={cueLabelDraft}
+                  onChange={(e) => setCueLabelDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      onHotCueRename?.(deckId, renamingCueSlot, cueLabelDraft);
+                      setRenamingCueSlot(null);
+                    } else if (e.key === 'Escape') {
+                      setRenamingCueSlot(null);
                     }
                   }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    onHotCueClear(deckId, slot);
+                  className="min-w-0 flex-1 rounded border border-white/[0.14] bg-ground px-1.5 py-0.5 text-[11px] text-ink focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onHotCueRename?.(deckId, renamingCueSlot, cueLabelDraft);
+                    setRenamingCueSlot(null);
                   }}
-                  title={
-                    cue
-                      ? `Cue ${slot}: ${formatTime(cue.timeSec)} (Shift+Clic o Clic derecho para borrar)`
-                      : `Guardar Hot Cue ${slot}`
-                  }
-                  className={`relative flex h-11 flex-col items-center justify-center rounded-md border border-white/[0.06] bg-raised font-mono-tabular text-[11px] font-semibold hover:bg-raised-2 cursor-pointer ${
-                    flashingPad === flashKey ? 'animate-pad-flash' : ''
-                  }`}
-                  style={{
-                    // A stored cue is a deck-colour tint; an empty slot stays a plain surface
-                    backgroundColor: cue ? `${accent}26` : undefined,
-                    borderColor: cue ? `${accent}66` : undefined,
-                    color: cue ? 'var(--color-ink)' : 'var(--color-faint)'
-                  }}
+                  className="rounded border border-white/[0.1] bg-raised px-2 py-0.5 font-semibold text-ink hover:bg-raised-2 cursor-pointer"
                 >
-                  <span>{slot}</span>
-                  {cue ? (
-                    <span className="text-[10px] font-normal text-muted">
-                      {formatTime(cue.timeSec)}
-                    </span>
-                  ) : null}
-                  {showHotkeys ? (
-                    <span className="hardware-keycap pointer-events-none absolute top-0.5 right-0.5 rounded px-0.5 text-[10px]">
-                      {deckId === 'A' ? slot : `⇧${slot}`}
-                    </span>
-                  ) : null}
+                  Guardar
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onHotCueClear(deckId, renamingCueSlot);
+                    setRenamingCueSlot(null);
+                  }}
+                  className="rounded border border-danger/40 bg-danger/15 px-2 py-0.5 font-semibold text-danger-soft hover:bg-danger/25 cursor-pointer"
+                >
+                  Borrar
+                </button>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-8 gap-1">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
+                const cue = deck.hotCues.find((c) => c.slot === slot);
+                const flashKey = `${deckId}-hc-${slot}`;
+                const cueDisplay =
+                  cue && cue.label && cue.label !== `Cue ${slot}` ? cue.label : String(slot);
+                return (
+                  <div key={slot} className="group/hc relative">
+                    <button
+                      type="button"
+                      aria-label={`Hot Cue ${slot}`}
+                      onPointerDown={(e) => {
+                        if (deck.slipEnabled && cue && !e.shiftKey) {
+                          slipCueDownRef.current = slot;
+                          slipCueClickGuardRef.current = slot;
+                          triggerPadFlash(flashKey);
+                          onHotCueTrigger(deckId, slot);
+                        }
+                      }}
+                      onPointerUp={() => {
+                        if (slipCueDownRef.current === slot) {
+                          slipCueDownRef.current = null;
+                          onHotCueRelease?.(deckId, slot);
+                        }
+                      }}
+                      onPointerLeave={() => {
+                        if (slipCueDownRef.current === slot) {
+                          slipCueDownRef.current = null;
+                          onHotCueRelease?.(deckId, slot);
+                        }
+                      }}
+                      onClick={(e) => {
+                        if (slipCueClickGuardRef.current === slot) {
+                          slipCueClickGuardRef.current = null;
+                          return;
+                        }
+                        triggerPadFlash(flashKey);
+                        if (e.shiftKey && cue) {
+                          onHotCueClear(deckId, slot);
+                        } else {
+                          onHotCueTrigger(deckId, slot);
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        if (cue) {
+                          setRenamingCueSlot(slot);
+                          setCueLabelDraft(cue.label);
+                        } else {
+                          onHotCueClear(deckId, slot);
+                        }
+                      }}
+                      title={
+                        cue
+                          ? `${cue.label}: ${formatTime(cue.timeSec)} (Clic derecho para renombrar · Shift+Clic para borrar)`
+                          : `Guardar Hot Cue ${slot}`
+                      }
+                      className={`relative flex h-11 w-full flex-col items-center justify-center rounded-md border border-white/[0.06] bg-raised px-1 font-mono-tabular text-[11px] font-semibold hover:bg-raised-2 cursor-pointer ${
+                        flashingPad === flashKey ? 'animate-pad-flash' : ''
+                      }`}
+                      style={{
+                        // A stored cue is a deck-colour tint; an empty slot stays a plain surface
+                        backgroundColor: cue ? `${accent}26` : undefined,
+                        borderColor: cue ? `${accent}66` : undefined,
+                        color: cue ? 'var(--color-ink)' : 'var(--color-faint)'
+                      }}
+                    >
+                      <span className="max-w-full truncate">{cueDisplay}</span>
+                      {cue ? (
+                        <span className="text-[10px] font-normal text-muted">
+                          {formatTime(cue.timeSec)}
+                        </span>
+                      ) : null}
+                      {showHotkeys ? (
+                        <span className="hardware-keycap pointer-events-none absolute top-0.5 right-0.5 rounded px-0.5 text-[10px]">
+                          {deckId === 'A' ? slot : `⇧${slot}`}
+                        </span>
+                      ) : null}
+                    </button>
+                    {cue ? (
+                      <button
+                        type="button"
+                        aria-label={`Renombrar Hot Cue ${slot}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRenamingCueSlot(slot);
+                          setCueLabelDraft(cue.label);
+                        }}
+                        className="absolute top-0.5 left-0.5 rounded p-0.5 text-muted opacity-0 transition-opacity group-hover/hc:opacity-100 focus:opacity-100 hover:text-ink cursor-pointer"
+                        title="Renombrar Hot Cue"
+                      >
+                        <Pencil className="h-2.5 w-2.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : null}
 
@@ -905,10 +1115,13 @@ export function DeckPanel({
 /** Camelot key of the deck (after key shift) and how it sits against the other deck. */
 function KeyBadge({ deckId }: { deckId: DeckId }): ReactElement {
   const self = useDeckStore((s) => s.decks[deckId]);
-  const other = useDeckStore((s) => s.decks[deckId === 'A' ? 'B' : 'A']);
-  const key = self.musicalKey ? shiftCamelot(self.musicalKey, self.keyShiftSemitones) : null;
+  const otherId: DeckId = deckId === 'A' ? 'B' : 'A';
+  const other = useDeckStore((s) => s.decks[otherId]);
+  const selfPitch = useKaraokeAudioStore((s) => s.pitch[deckId]);
+  const otherPitch = useKaraokeAudioStore((s) => s.pitch[otherId]);
+  const key = self.musicalKey ? shiftCamelot(self.musicalKey, selfPitch) : null;
   const otherKey =
-    other.track && other.musicalKey ? shiftCamelot(other.musicalKey, other.keyShiftSemitones) : null;
+    other.track && other.musicalKey ? shiftCamelot(other.musicalKey, otherPitch) : null;
   const match = key && otherKey ? harmonicMatch(key, otherKey) : null;
   const tone =
     match === 'same' || match === 'compatible'

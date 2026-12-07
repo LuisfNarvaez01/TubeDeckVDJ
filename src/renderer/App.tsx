@@ -58,7 +58,7 @@ import { currentCandidate, pickUpNext, queueRequestOrder, SongRequestBridge } fr
 import { PromoDriver } from './video/promoDriver';
 import { usePromoStore } from './store/usePromoStore';
 import { getKaraokeController } from './karaoke/KaraokeController';
-import { attachKaraokeEngine } from './karaoke/karaokeAudio';
+import { attachKaraokeEngine, setDeckPitch } from './karaoke/karaokeAudio';
 import { useKaraokeBridge } from './karaoke/useKaraokeBridge';
 import { activeQr, pendingRequestCount, tableLabel, useSongRequestStore } from './store/useSongRequestStore';
 import { SearchBrowserTab } from './components/SearchBrowserTab';
@@ -87,6 +87,7 @@ import {
 } from './dj/BeatPhase';
 import { ChromaAccumulator } from './dj/HarmonicKey';
 import { CueLoopTempoController } from './dj/CueLoopTempoController';
+import { evaluateFaderStart } from './dj/faderStart';
 import {
   type AutomixFadeType,
   DeckLoadSupersededError,
@@ -914,6 +915,7 @@ export function App(): ReactElement {
       if (isStale()) throw new DeckLoadSupersededError(deck);
       dsp.setDeckAutoGain(deck, 1);
       dsp.setKeyShift(deck, 0);
+      void setDeckPitch(deck, 0);
 
       const isLocal = track.source === 'local' && Boolean(track.localFilePath) && Boolean(window.tubedeckAPI.resolveLocalFile);
       const resolve = () =>
@@ -987,7 +989,13 @@ export function App(): ReactElement {
       const savedMeta = metaRes.success ? metaRes.data : null;
       const cues = savedMeta?.hotCues ?? [];
       const loop = savedMeta?.loop ?? null;
+      const trackDuration = decks[deck].getDuration() || track.durationSec;
       cueCtrls[deck].loadTrackState(track.videoId, cues, loop);
+      cueCtrls[deck].setTrackGrid(
+        savedMeta?.bpm ?? null,
+        savedMeta?.beatOffsetSec ?? null,
+        trackDuration
+      );
       energySamplesRef.current[deck] = [];
       onsetRef.current[deck] = [];
       chromaRef.current[deck].reset();
@@ -1228,6 +1236,7 @@ export function App(): ReactElement {
                   const anchor = estimateBeatAnchor(onsets, deckNow.bpm);
                   if (anchor !== null) {
                     setDeckPatch(id, { beatAnchorSec: anchor });
+                    cueCtrls?.[id].setTrackGrid(deckNow.bpm, anchor, syncs[id].getDuration());
                     if (vidNow) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vidNow, beatOffsetSec: anchor });
                   }
                 }
@@ -1256,7 +1265,9 @@ export function App(): ReactElement {
                 const detected = bpmEnginesRef.current[id].detectBpmFromEnergyHistory(hist, 0.04);
                 if (detected) {
                   setDeckPatch(id, { bpm: detected });
-                  const vid = useDeckStore.getState().decks[id].track?.videoId;
+                  const deckLatest = useDeckStore.getState().decks[id];
+                  cueCtrls?.[id].setTrackGrid(detected, deckLatest.beatAnchorSec, syncs[id].getDuration());
+                  const vid = deckLatest.track?.videoId;
                   if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm: detected });
                 }
               }
@@ -1812,6 +1823,7 @@ export function App(): ReactElement {
       musicalKey: null,
       beatAnchorSec: null
     });
+    void setDeckPitch(deck, 0);
     if (outgoing) {
       libraryStore.setAutomixStatusNote(`Deck ${deck} vacío: "${outgoing.title}" no volverá a sugerirse en esta sesión.`);
     }
@@ -1861,9 +1873,11 @@ export function App(): ReactElement {
 
   const handleKeyShiftChange = useCallback(
     async (deck: DeckId, semitones: number) => {
+      const clamped = Math.max(-4, Math.min(4, Math.round(semitones)));
       const { dsp } = await ensureAudioInitialized();
-      dsp.setKeyShift(deck, semitones);
-      setDeckPatch(deck, { keyShiftSemitones: semitones });
+      dsp.setKeyShift(deck, 0);
+      await setDeckPitch(deck, clamped);
+      setDeckPatch(deck, { keyShiftSemitones: clamped });
     },
     [ensureAudioInitialized, setDeckPatch]
   );
@@ -2407,21 +2421,68 @@ export function App(): ReactElement {
         );
         void handleSeek(d, target);
       }}
+      onScratchStart={(d) => {
+        const sync = decksSyncRef.current?.[d];
+        if (!sync) return;
+        const st = useDeckStore.getState().decks[d];
+        const cueCtrl = cueCtrlsRef.current?.[d];
+        if (cueCtrl?.isSlipEnabled() && !sync.isPaused()) {
+          cueCtrl.startSlip(sync.getCurrentTime(), 1 + st.pitchPercent / 100, Date.now());
+        }
+        sync.pause();
+      }}
+      onScratchEnd={async (d) => {
+        const sync = decksSyncRef.current?.[d];
+        if (!sync) return;
+        const st = useDeckStore.getState().decks[d];
+        const cueCtrl = cueCtrlsRef.current?.[d];
+        if (cueCtrl?.isSlipEnabled()) {
+          await cueCtrl.endSlip(Date.now(), sync.getDuration() || st.durationSec);
+        }
+        await sync.play();
+        setDeckPatch(d, { playing: true, currentTimeSec: sync.getCurrentTime() });
+      }}
       onBrake={handleBrake}
       onHotCueTrigger={async (d, slot) => {
         const { cueCtrls, decks } = await ensureAudioInitialized();
-        await cueCtrls[d].triggerHotCue(slot, decks[d].getCurrentTime());
+        const st = useDeckStore.getState().decks[d];
+        await cueCtrls[d].triggerHotCue(
+          slot,
+          decks[d].getCurrentTime(),
+          st.bpm,
+          decks[d].getDuration() || st.durationSec,
+          Date.now(),
+          1 + st.pitchPercent / 100
+        );
         setDeckPatch(d, { hotCues: cueCtrls[d].getHotCues() });
+      }}
+      onHotCueRelease={async (d) => {
+        const cueCtrl = cueCtrlsRef.current?.[d];
+        const sync = decksSyncRef.current?.[d];
+        if (!cueCtrl?.isSlipEnabled() || !sync) return;
+        const st = useDeckStore.getState().decks[d];
+        const target = await cueCtrl.endSlip(Date.now(), sync.getDuration() || st.durationSec);
+        if (target !== null) setDeckPatch(d, { currentTimeSec: target });
       }}
       onHotCueClear={async (d, slot) => {
         const { cueCtrls } = await ensureAudioInitialized();
         cueCtrls[d].clearHotCue(slot);
         setDeckPatch(d, { hotCues: cueCtrls[d].getHotCues() });
       }}
+      onHotCueRename={async (d, slot, label) => {
+        const { cueCtrls } = await ensureAudioInitialized();
+        cueCtrls[d].renameHotCue(slot, label);
+        setDeckPatch(d, { hotCues: cueCtrls[d].getHotCues() });
+      }}
       onAutoLoop={async (d, beats) => {
         const { cueCtrls, decks } = await ensureAudioInitialized();
-        const bpm = useDeckStore.getState().decks[d].bpm ?? 120;
-        const loop = cueCtrls[d].triggerAutoLoop(beats, decks[d].getCurrentTime(), bpm);
+        const st = useDeckStore.getState().decks[d];
+        const loop = cueCtrls[d].triggerAutoLoop(
+          beats,
+          decks[d].getCurrentTime(),
+          st.bpm,
+          decks[d].getDuration() || st.durationSec
+        );
         setDeckPatch(d, { loop });
       }}
       onToggleLoopExit={async (d) => {
@@ -2431,13 +2492,54 @@ export function App(): ReactElement {
       }}
       onLoopIn={async (d) => {
         const { cueCtrls, decks } = await ensureAudioInitialized();
-        cueCtrls[d].setLoopIn(decks[d].getCurrentTime());
+        const st = useDeckStore.getState().decks[d];
+        cueCtrls[d].setLoopIn(
+          decks[d].getCurrentTime(),
+          st.bpm,
+          decks[d].getDuration() || st.durationSec
+        );
         setDeckPatch(d, { loop: cueCtrls[d].getLoop() });
       }}
       onLoopOut={async (d) => {
         const { cueCtrls, decks } = await ensureAudioInitialized();
-        cueCtrls[d].setLoopOut(decks[d].getCurrentTime());
+        const st = useDeckStore.getState().decks[d];
+        cueCtrls[d].setLoopOut(
+          decks[d].getCurrentTime(),
+          st.bpm,
+          decks[d].getDuration() || st.durationSec
+        );
         setDeckPatch(d, { loop: cueCtrls[d].getLoop() });
+      }}
+      onLoopHalve={async (d) => {
+        const { cueCtrls, decks } = await ensureAudioInitialized();
+        const st = useDeckStore.getState().decks[d];
+        const loop = cueCtrls[d].halveLoop(decks[d].getDuration() || st.durationSec);
+        setDeckPatch(d, { loop });
+      }}
+      onLoopDouble={async (d) => {
+        const { cueCtrls, decks } = await ensureAudioInitialized();
+        const st = useDeckStore.getState().decks[d];
+        const loop = cueCtrls[d].doubleLoop(decks[d].getDuration() || st.durationSec);
+        setDeckPatch(d, { loop });
+      }}
+      onReloop={async (d) => {
+        const { cueCtrls, decks } = await ensureAudioInitialized();
+        const loop = await cueCtrls[d].reloop(decks[d].getCurrentTime());
+        setDeckPatch(d, { loop, currentTimeSec: decks[d].getCurrentTime() });
+      }}
+      onToggleQuantize={async (d) => {
+        const { cueCtrls, decks } = await ensureAudioInitialized();
+        const st = useDeckStore.getState().decks[d];
+        const next = !st.quantizeEnabled;
+        cueCtrls[d].setTrackGrid(st.bpm, st.beatAnchorSec, decks[d].getDuration() || st.durationSec);
+        cueCtrls[d].setQuantize(next);
+        setDeckPatch(d, { quantizeEnabled: next });
+      }}
+      onToggleSlip={async (d) => {
+        const { cueCtrls } = await ensureAudioInitialized();
+        const next = !useDeckStore.getState().decks[d].slipEnabled;
+        cueCtrls[d].setSlipEnabled(next);
+        setDeckPatch(d, { slipEnabled: next });
       }}
       onBeatJump={async (d, beats) => {
         const { cueCtrls, decks } = await ensureAudioInitialized();
@@ -2452,14 +2554,25 @@ export function App(): ReactElement {
       }}
       onLoopRollStart={async (d, beats) => {
         const { cueCtrls, decks } = await ensureAudioInitialized();
-        const bpm = useDeckStore.getState().decks[d].bpm ?? 120;
-        const loop = cueCtrls[d].startLoopRoll(beats, decks[d].getCurrentTime(), bpm);
+        const st = useDeckStore.getState().decks[d];
+        const bpm = st.bpm ?? 120;
+        const loop = cueCtrls[d].startLoopRoll(
+          beats,
+          decks[d].getCurrentTime(),
+          bpm,
+          Date.now(),
+          1 + st.pitchPercent / 100
+        );
         setDeckPatch(d, { loop });
       }}
       onLoopRollEnd={async (d) => {
         const cueCtrl = cueCtrlsRef.current?.[d];
         if (!cueCtrl) return;
-        const restored = await cueCtrl.endLoopRoll();
+        const st = useDeckStore.getState().decks[d];
+        const restored = await cueCtrl.endLoopRoll(
+          Date.now(),
+          decksSyncRef.current?.[d].getDuration() || st.durationSec
+        );
         setDeckPatch(d, { loop: restored });
       }}
       onTriggerSample={handleTriggerSample}
@@ -2468,14 +2581,18 @@ export function App(): ReactElement {
         const tapped = bpmEnginesRef.current[d].recordTap(performance.now());
         if (tapped) {
           setDeckPatch(d, { bpm: tapped });
-          const vid = useDeckStore.getState().decks[d].track?.videoId;
+          const st = useDeckStore.getState().decks[d];
+          cueCtrlsRef.current?.[d].setTrackGrid(tapped, st.beatAnchorSec, st.durationSec);
+          const vid = st.track?.videoId;
           if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm: tapped });
         }
       }}
       onAdjustBpmHalfDouble={(d, factor) => {
-        const cur = useDeckStore.getState().decks[d].bpm;
-        if (!cur) return;
-        setDeckPatch(d, { bpm: bpmEnginesRef.current[d].adjustHalfDouble(cur, factor) });
+        const st = useDeckStore.getState().decks[d];
+        if (!st.bpm) return;
+        const nextBpm = bpmEnginesRef.current[d].adjustHalfDouble(st.bpm, factor);
+        setDeckPatch(d, { bpm: nextBpm });
+        cueCtrlsRef.current?.[d].setTrackGrid(nextBpm, st.beatAnchorSec, st.durationSec);
       }}
       onSync={handleSync}
     />
@@ -2819,10 +2936,31 @@ export function App(): ReactElement {
             dsp.setColorFilter(d, a);
             mixerStore.setChannelPatch(d, { colorFilter: a });
           }}
-          onFaderChange={async (d, level) => {
-            const { dsp } = await ensureAudioInitialized();
+          onFaderChange={async (d, level, manual = false) => {
+            const mixerSnap = useMixerStore.getState();
+            const prevFader = mixerSnap.channels[d].fader;
+            const { dsp, decks, cueCtrls } = await ensureAudioInitialized();
             dsp.setChannelFader(d, level);
             mixerStore.setChannelPatch(d, { fader: level });
+            const deckSt = useDeckStore.getState().decks[d];
+            const action = evaluateFaderStart({
+              faderStartEnabled: mixerSnap.faderStart,
+              manual,
+              prevFader,
+              nextFader: level,
+              hasTrack: Boolean(deckSt.track),
+              isPlaying: !decks[d].isPaused()
+            });
+            if (action === 'play') {
+              cueCtrls[d].cancelCuePreview();
+              await decks[d].play();
+              setDeckPatch(d, { playing: true });
+            } else if (action === 'cue-pause') {
+              decks[d].pause();
+              const cueSec = cueCtrls[d].getMainCueSec();
+              await decks[d].seek(cueSec);
+              setDeckPatch(d, { playing: false, currentTimeSec: cueSec });
+            }
           }}
           onCrossfaderChange={async (pos, curve: CrossfaderCurve) => {
             cancelAutoCrossfade();

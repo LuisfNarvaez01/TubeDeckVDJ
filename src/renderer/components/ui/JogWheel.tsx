@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type PointerEvent, type ReactElement } fro
 import { Disc3, Minus, Plus, OctagonPause } from 'lucide-react';
 import type { DeckId } from '../../../shared/types';
 
+export type JogMode = 'vinyl' | 'cdj';
+
 interface JogWheelProps {
   deckId: DeckId;
   playing: boolean;
@@ -9,6 +11,10 @@ interface JogWheelProps {
   durationSec: number;
   thumbnailUrl?: string | null;
   accentColor: string;
+  jogMode?: JogMode;
+  onJogModeChange?: (mode: JogMode) => void;
+  onScratchStart?: () => void;
+  onScratchEnd?: () => void;
   onNudge: (bendMultiplier: number) => void;
   onScrubDelta: (deltaSec: number) => void;
   onBrake: () => void;
@@ -21,18 +27,30 @@ export function JogWheel({
   durationSec,
   thumbnailUrl,
   accentColor,
+  jogMode,
+  onJogModeChange,
+  onScratchStart,
+  onScratchEnd,
   onNudge,
   onScrubDelta,
   onBrake
 }: JogWheelProps): ReactElement {
-  const dragRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
+  const dragRef = useRef<{ active: boolean; lastX: number; lastY: number; vinylScratching: boolean }>({
     active: false,
     lastX: 0,
-    lastY: 0
+    lastY: 0,
+    vinylScratching: false
   });
   const grooveRef = useRef<HTMLDivElement | null>(null);
   const timeSyncRef = useRef(currentTimeSec);
   const [scratching, setScratching] = useState(false);
+  const [internalMode, setInternalMode] = useState<JogMode>('cdj');
+  const mode: JogMode = jogMode ?? internalMode;
+
+  const selectMode = (next: JogMode) => {
+    setInternalMode(next);
+    onJogModeChange?.(next);
+  };
 
   timeSyncRef.current = currentTimeSec;
 
@@ -63,8 +81,12 @@ export function JogWheel({
   }, [playing, currentTimeSec]);
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    dragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
+    const vinylScratching = mode === 'vinyl' && playing;
+    dragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY, vinylScratching };
     setScratching(true);
+    if (vinylScratching) {
+      onScratchStart?.();
+    }
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
     } catch {
@@ -81,24 +103,28 @@ export function JogWheel({
     const delta = dx + dy * 0.5;
     if (Math.abs(delta) < 0.25) return;
 
-    if (playing) {
+    if (mode === 'vinyl' || !playing) {
+      onScrubDelta(delta * 0.08);
+    } else {
       const bend = Math.min(1.08, Math.max(0.92, 1 + delta * 0.008));
       onNudge(bend);
-    } else {
-      onScrubDelta(delta * 0.08);
     }
   };
 
   const endDrag = (e: PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current.active) return;
+    const wasVinylScratch = dragRef.current.vinylScratching;
     dragRef.current.active = false;
+    dragRef.current.vinylScratching = false;
     setScratching(false);
     try {
       e.currentTarget.releasePointerCapture?.(e.pointerId);
     } catch {
       // ignore synthetic pointer release
     }
-    if (playing) {
+    if (wasVinylScratch) {
+      onScratchEnd?.();
+    } else if (playing && mode === 'cdj') {
       onNudge(1);
     }
   };
@@ -136,9 +162,11 @@ export function JogWheel({
           boxShadow: scratching || playing ? `0 0 0 1px ${accentColor}55` : undefined
         }}
         title={
-          playing
-            ? 'Arrastra borde o plato para Pitch Bend (Nudge temporal)'
-            : 'Arrastra para buscar punto exacto (Scrub / Frame)'
+          mode === 'vinyl'
+            ? 'Modo VINYL: arrastra para scratch o backspin'
+            : playing
+              ? 'Arrastra borde o plato para Pitch Bend (Nudge temporal)'
+              : 'Arrastra para buscar punto exacto (Scrub / Frame)'
         }
       >
         {/* Outer SVG LED progress arc */}
@@ -232,6 +260,34 @@ export function JogWheel({
         >
           <Plus className="h-3 w-3" />
         </button>
+      </div>
+
+      {/* VINYL | CDJ mode toggle */}
+      <div
+        role="group"
+        aria-label={`Modo Jog Deck ${deckId}`}
+        className="inline-flex rounded border border-white/[0.08] bg-ground p-0.5 text-[10px] font-semibold"
+      >
+        {(['vinyl', 'cdj'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            aria-pressed={mode === m}
+            onClick={() => selectMode(m)}
+            className={`rounded px-1.5 py-px cursor-pointer transition-colors ${
+              mode === m
+                ? 'bg-raised-2 text-ink'
+                : 'text-faint hover:text-muted'
+            }`}
+            title={
+              m === 'vinyl'
+                ? 'VINYL: tocar el plato detiene para scratch'
+                : 'CDJ: deslizar solo ajusta velocidad (pitch bend)'
+            }
+          >
+            {m.toUpperCase()}
+          </button>
+        ))}
       </div>
     </div>
   );

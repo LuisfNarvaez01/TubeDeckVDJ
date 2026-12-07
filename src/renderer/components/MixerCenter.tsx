@@ -11,7 +11,7 @@ interface MixerCenterProps {
   onEqChange: (deck: DeckId, band: EqBand, db: number) => void;
   onEqKillToggle: (deck: DeckId, band: EqBand, kill: boolean) => void;
   onColorFilterChange: (deck: DeckId, amount: number) => void;
-  onFaderChange: (deck: DeckId, level: number) => void;
+  onFaderChange: (deck: DeckId, level: number, manual?: boolean) => void;
   onCrossfaderChange: (pos: number, curve: CrossfaderCurve) => void;
   onMasterGainChange: (level: number) => void;
   onCueMixChange: (blend: number) => void;
@@ -144,7 +144,7 @@ export function MixerCenter({
                 max={1}
                 step={0.01}
                 value={ch.fader}
-                onChange={(e) => onFaderChange(deck, Number(e.target.value))}
+                onChange={(e) => onFaderChange(deck, Number(e.target.value), true)}
                 className="h-28 w-4 accent-ink-2 [writing-mode:vertical-lr] [direction:rtl] cursor-pointer"
                 aria-label={`Fader Canal ${deck}`}
               />
@@ -211,13 +211,13 @@ export function MixerCenter({
             />
           </div>
 
-          <div className="flex w-full items-center gap-1">
+          <div className="flex w-full flex-wrap items-center gap-1">
             {onAutoMixSwitch ? (
               <button
                 type="button"
                 onClick={onAutoMixSwitch}
                 aria-label="Auto Mix A B"
-                className={`flex-1 inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                className={`min-w-[110px] flex-1 inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold cursor-pointer ${
                   mixer.autoFadeActive
                     ? 'border-live/60 bg-live/20 text-live'
                     : 'border-white/[0.1] bg-raised text-ink hover:bg-raised-2'
@@ -262,6 +262,20 @@ export function MixerCenter({
                 AutoGain
               </button>
             ) : null}
+
+            <button
+              type="button"
+              aria-pressed={mixer.faderStart}
+              onClick={() => mixer.setFaderStart(!mixer.faderStart)}
+              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-1 text-[10px] font-semibold cursor-pointer ${
+                mixer.faderStart
+                  ? 'border-live/50 bg-live/15 text-live'
+                  : 'border-white/[0.06] bg-raised text-faint hover:text-muted'
+              }`}
+              title="Fader Start: al subir el fader desde cero inicia la canción"
+            >
+              F.START
+            </button>
           </div>
 
           {phaseMeter}
