@@ -1,3 +1,4 @@
+import { isChatHistoryDay } from '../services/ChatHistoryService';
 import { app, dialog, ipcMain, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -465,6 +466,18 @@ export function registerIpcHandlers(services: MainServices): void {
   );
   ipcMain.handle(IPC_CHANNELS.REQUESTS_CHAT_SEND, (_event, raw: unknown) =>
     snapshotAfter(() => requireRequests().cloud.sendChat(ChatTextSchema.parse(raw)))
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_CHAT_CLEAR, () =>
+    snapshotAfter(() => requireRequests().clearChat())
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_CHAT_HISTORY_DAYS, (_event, rawOffset: unknown) =>
+    wrapResult(() => requireRequests().chatHistory?.listDays(ChatHistoryOffsetSchema.parse(rawOffset)) ?? [])
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_CHAT_HISTORY_DAY, (_event, rawDay: unknown, rawOffset: unknown) =>
+    wrapResult(() => {
+      const day = ChatHistoryDaySchema.parse(rawDay);
+      return requireRequests().chatHistory?.getDayMessages(day, ChatHistoryOffsetSchema.parse(rawOffset)) ?? [];
+    })
   );
   ipcMain.handle(IPC_CHANNELS.CLOUD_REQUESTS_REGISTER, () => snapshotAfter(() => requireRequests().cloud.register()));
   ipcMain.handle(IPC_CHANNELS.CLOUD_REQUESTS_LINK, (_event, raw: unknown) =>
@@ -1104,6 +1117,8 @@ export function registerIpcHandlers(services: MainServices): void {
   );
 }
 
+const ChatHistoryDaySchema = z.string().refine(isChatHistoryDay, 'Fecha inválida (AAAA-MM-DD)');
+const ChatHistoryOffsetSchema = z.number().int().min(0).max(1_000_000).optional().default(0);
 const VdjDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida (AAAA-MM-DD)');
 const VdjFolderSchema = z.string().trim().max(1000).nullable();
 

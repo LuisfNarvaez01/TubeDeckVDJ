@@ -42,7 +42,9 @@ import type {
   SongRequestMode,
   SongRequestPrefs,
   SongRequestsSnapshot,
-  AccountStatus
+  AccountStatus,
+  ChatMessage,
+  ChatHistoryDaySummary
 } from '../shared/types';
 import type {
   VdjDaySummary,
@@ -172,6 +174,9 @@ export interface TubeDeckAPI {
   setRequestPrefs: (patch: Partial<SongRequestPrefs>) => Promise<Result<SongRequestsSnapshot>>;
   setGuestPageSettings: (patch: Partial<GuestPageSettings>) => Promise<Result<SongRequestsSnapshot>>;
   sendRequestChat: (text: string) => Promise<Result<SongRequestsSnapshot>>;
+  clearRequestChat: () => Promise<Result<SongRequestsSnapshot>>;
+  listChatHistoryDays: (offset?: number) => Promise<Result<ChatHistoryDaySummary[]>>;
+  getChatHistoryDay: (day: string, offset?: number) => Promise<Result<ChatMessage[]>>;
   registerCloudRequests: () => Promise<Result<SongRequestsSnapshot>>;
   linkCloudRequests: (code: string) => Promise<Result<SongRequestsSnapshot>>;
   unregisterCloudRequests: () => Promise<Result<SongRequestsSnapshot>>;
@@ -324,6 +329,9 @@ const api: TubeDeckAPI = {
   setRequestPrefs: (patch) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_PREFS, patch),
   setGuestPageSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_PAGE_SETTINGS, patch),
   sendRequestChat: (text) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CHAT_SEND, text),
+  clearRequestChat: () => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CHAT_CLEAR),
+  listChatHistoryDays: (offset) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CHAT_HISTORY_DAYS, offset),
+  getChatHistoryDay: (day, offset) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CHAT_HISTORY_DAY, day, offset),
   registerCloudRequests: () => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_REQUESTS_REGISTER),
   linkCloudRequests: (code) => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_REQUESTS_LINK, { code }),
   unregisterCloudRequests: () => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_REQUESTS_UNREGISTER),

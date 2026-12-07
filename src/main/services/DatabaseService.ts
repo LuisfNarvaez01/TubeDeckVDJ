@@ -284,6 +284,23 @@ export class DatabaseService {
     );
 
     this.applyMigration(6, 'ALTER TABLE track_metadata ADD COLUMN cue_in_sec REAL;');
+
+    this.applyMigration(
+      7,
+      `
+      CREATE TABLE IF NOT EXISTS chat_message_archive (
+        id TEXT PRIMARY KEY,
+        day TEXT NOT NULL,
+        sender TEXT NOT NULL CHECK(sender IN ('dj', 'pos')),
+        author TEXT NOT NULL,
+        text TEXT NOT NULL,
+        sent_at TEXT NOT NULL,
+        sent_ms INTEGER NOT NULL,
+        provisional_id TEXT UNIQUE
+      );
+      CREATE INDEX IF NOT EXISTS idx_chat_archive_day ON chat_message_archive(day, sent_ms);
+      `
+    );
   }
 
   private applyMigration(version: number, sql: string): void {
