@@ -1,5 +1,17 @@
-import { KARAOKE_REACTION_IDS, type KaraokeReactionId, type KaraokeSnapshot } from '../../shared/types';
+import {
+  KARAOKE_REACTION_IDS,
+  type KaraokeLyricStyle,
+  type KaraokeReactionId,
+  type KaraokeSnapshot
+} from '../../shared/types';
 import { lyricWindow, type LrcLine } from './lrc';
+import {
+  computeLyricSafeBox,
+  DEFAULT_LYRIC_STYLE,
+  LYRIC_ACCENT_HEX,
+  sanitizeLyricStyle,
+  wrapLyricLines
+} from './lyricStyle';
 
 /** Emoji of each reaction id (the list is closed: free text never reaches the screen). */
 export const REACTION_EMOJI: Record<KaraokeReactionId, string> = {
@@ -39,6 +51,7 @@ export class KaraokeLayer {
   private reduced = false;
   private lines: LrcLine[] = [];
   private lyricMs: number | null = null;
+  private lyricStyle: KaraokeLyricStyle = { ...DEFAULT_LYRIC_STYLE };
   private snap: KaraokeSnapshot | null = null;
   private floating: Floating[] = [];
   private resultKey = '';
@@ -51,6 +64,14 @@ export class KaraokeLayer {
 
   setReducedMotion(reduce: boolean): void {
     this.reduced = reduce;
+  }
+
+  setLyricStyle(style: KaraokeLyricStyle): void {
+    this.lyricStyle = sanitizeLyricStyle(style);
+  }
+
+  getLyricStyle(): KaraokeLyricStyle {
+    return this.lyricStyle;
   }
 
   setLyrics(lines: LrcLine[]): void {
@@ -105,34 +126,152 @@ export class KaraokeLayer {
   private drawLyrics(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
     const win = lyricWindow(this.lines, this.lyricMs ?? 0);
     if (!win.current && !win.next) return false;
+
+    const style = this.lyricStyle;
+    const safe = computeLyricSafeBox(w, h);
+    if (safe.maxBoxW < 160 || h - safe.safeTop - safe.safeBottom < 190) return false;
+    const scale = style.size === 'sm' ? 0.82 : style.size === 'lg' ? 1.16 : 1;
+    const modeScale = style.mode === 'compacto' ? 0.82 : style.mode === 'cine' ? 0.92 : 1;
+    const curFontPx = Math.max(18, Math.round(40 * scale * modeScale));
+    const nextFontPx = Math.max(14, Math.round(24 * scale * modeScale));
+    const curWeight = style.mode === 'cine' ? '700' : '800';
+    const curFont = `${curWeight} ${curFontPx}px "Figtree Variable", Inter, sans-serif`;
+    const nextFont = `600 ${nextFontPx}px "Figtree Variable", Inter, sans-serif`;
+
+    const padX = style.mode === 'compacto' ? 20 : 28;
+    const padY = style.mode === 'compacto' ? 14 : 18;
+    const maxTextW = Math.max(120, safe.maxBoxW - padX * 2);
+    const measure = (text: string): number => ctx.measureText(text).width;
+
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const cx = w / 2;
-    const maxW = w * 0.86;
-    const baseY = h - 168;
-    this.pill(ctx, cx - maxW / 2, baseY - 46, maxW, 130, 22, 0.55);
-    if (win.current) {
-      ctx.font = '800 44px Inter, sans-serif';
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.34)';
-      ctx.fillText(win.current, cx, baseY, maxW - 40);
-      const textW = Math.min(maxW - 40, ctx.measureText(win.current).width);
-      // the sweep: the lit part grows with the song's time on this line
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(cx - textW / 2, baseY - 30, textW * win.progress, 60);
-      ctx.clip();
-      ctx.fillStyle = ACCENT;
-      ctx.shadowColor = ACCENT;
-      ctx.shadowBlur = this.reduced ? 0 : 14;
-      ctx.fillText(win.current, cx, baseY, maxW - 40);
-      ctx.restore();
+
+    ctx.font = curFont;
+    const maxCurLines = style.mode === 'compacto' ? 1 : 2;
+    const curLines = win.current ? wrapLyricLines(win.current, maxTextW, measure, maxCurLines) : [];
+    const curWidths = curLines.map((l) => Math.min(maxTextW, measure(l)));
+
+    ctx.font = nextFont;
+    const nextLines = win.next ? wrapLyricLines(win.next, maxTextW, measure, 1) : [];
+    const nextW = nextLines.length > 0 ? Math.min(maxTextW, measure(nextLines[0])) : 0;
+
+    const lineGap = Math.round(curFontPx * 1.18);
+    const nextGap = curLines.length > 0 && nextLines.length > 0 ? Math.round(nextFontPx * 1.25) : 0;
+    const contentH = curLines.length * lineGap + (nextLines.length > 0 ? nextGap + Math.round(nextFontPx * 0.4) : 0);
+    const boxH = Math.min(h - safe.safeTop - safe.safeBottom, Math.max(56, padY * 2 + contentH));
+
+    const widestText = Math.max(nextW, ...curWidths, 180);
+    const boxW =
+      style.mode === 'compacto'
+        ? Math.min(safe.maxBoxW, widestText + padX * 2)
+        : style.mode === 'cine'
+          ? Math.min(safe.maxBoxW, Math.max(Math.round(safe.maxBoxW * 0.68), widestText + padX * 2))
+          : safe.maxBoxW;
+
+    const cx = (safe.safeLeft + safe.safeRight) / 2;
+    const boxX = Math.max(safe.safeLeft, Math.min(safe.safeRight - boxW, cx - boxW / 2));
+    let boxY = h - safe.safeBottom - boxH;
+    if (style.position === 'top') boxY = safe.safeTop;
+    else if (style.position === 'center') boxY = Math.round((h - boxH) / 2);
+    boxY = Math.max(safe.safeTop, Math.min(h - safe.safeBottom - boxH, boxY));
+
+    ctx.beginPath();
+    ctx.rect(boxX, boxY, boxW, boxH);
+    ctx.clip();
+
+    // Backdrop card
+    const radius = style.mode === 'compacto' ? 14 : style.mode === 'escenario' ? 20 : 18;
+    if (style.backdrop !== 'outline') {
+      const alpha =
+        style.backdrop === 'solid'
+          ? style.mode === 'escenario'
+            ? 0.9
+            : 0.86
+          : style.mode === 'cine'
+            ? 0.46
+            : 0.56;
+      this.pill(ctx, boxX, boxY, boxW, boxH, radius, alpha);
+      if (style.backdrop === 'solid' || style.mode === 'escenario') {
+        ctx.strokeStyle = style.mode === 'escenario' ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, radius);
+        ctx.stroke();
+      }
     }
-    if (win.next) {
-      ctx.font = '600 28px Inter, sans-serif';
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.4)';
-      ctx.fillText(win.next, cx, baseY + 52, maxW - 40);
+
+    const accentHex = LYRIC_ACCENT_HEX[style.accent];
+    if (style.mode === 'escenario') {
+      const edge = ctx.createLinearGradient(boxX + 20, boxY, boxX + boxW - 20, boxY);
+      edge.addColorStop(0, accentHex);
+      edge.addColorStop(1, ACCENT_2);
+      ctx.fillStyle = edge;
+      ctx.fillRect(boxX + 22, boxY + 6, Math.max(40, boxW - 44), 3);
     }
+
+    // Draw current lines (with sweep in clasico/escenario, clean full highlight in cine/compacto)
+    let cursorY = boxY + padY + lineGap * 0.5;
+    const totalChars = Math.max(1, curLines.reduce((acc, l) => acc + l.length, 0));
+    let consumedChars = 0;
+
+    for (let i = 0; i < curLines.length; i += 1) {
+      const line = curLines[i];
+      const lw = curWidths[i];
+      ctx.font = curFont;
+
+      if (style.backdrop === 'outline') {
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+        ctx.lineWidth = Math.max(4, Math.round(curFontPx * 0.16));
+        ctx.strokeText(line, cx, cursorY, maxTextW);
+      }
+
+      const useSweep = !this.reduced && (style.mode === 'clasico' || style.mode === 'escenario');
+      if (useSweep) {
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.36)';
+        ctx.fillText(line, cx, cursorY, maxTextW);
+
+        const segStart = consumedChars / totalChars;
+        const segSpan = Math.max(0.05, line.length / totalChars);
+        const lineProgress = clamp01((win.progress - segStart) / segSpan);
+        consumedChars += line.length;
+
+        if (lineProgress > 0) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(cx - lw / 2 - 2, cursorY - lineGap * 0.55, (lw + 4) * lineProgress, lineGap * 1.1);
+          ctx.clip();
+          ctx.fillStyle = accentHex;
+          ctx.shadowColor = accentHex;
+          ctx.shadowBlur = this.reduced ? 0 : style.mode === 'escenario' ? 16 : 12;
+          ctx.fillText(line, cx, cursorY, maxTextW);
+          ctx.restore();
+        }
+      } else {
+        ctx.fillStyle = accentHex;
+        if (!this.reduced && style.backdrop === 'outline') {
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+          ctx.shadowBlur = 8;
+        }
+        ctx.fillText(line, cx, cursorY, maxTextW);
+      }
+      cursorY += lineGap;
+    }
+
+    if (nextLines.length > 0) {
+      const nextY = curLines.length > 0 ? cursorY + Math.round(nextFontPx * 0.12) : boxY + boxH / 2;
+      ctx.font = nextFont;
+      if (style.backdrop === 'outline') {
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+        ctx.lineWidth = Math.max(3, Math.round(nextFontPx * 0.16));
+        ctx.strokeText(nextLines[0], cx, nextY, maxTextW);
+      }
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.52)';
+      ctx.fillText(nextLines[0], cx, nextY, maxTextW);
+    }
+
     ctx.restore();
     return true;
   }

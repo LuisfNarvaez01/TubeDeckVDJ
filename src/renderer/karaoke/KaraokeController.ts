@@ -3,9 +3,22 @@
  * runs the mic scoring of the singer on stage and reports the result to the main process.
  * No mic (no device, permission denied) → it reports `noMic` and the audience scores.
  */
-import type { DeckId, KaraokeLyricsResult, KaraokeSnapshot, KaraokeSinger, Result } from '../../shared/types';
+import {
+  KARAOKE_MAX_OFFSET_MS,
+  type DeckId,
+  type KaraokeLyricStyle,
+  type KaraokeLyricsResult,
+  type KaraokeSnapshot,
+  type KaraokeSinger,
+  type Result
+} from '../../shared/types';
 import { KaraokeLayer } from './KaraokeLayer';
 import { lineIndexAt, parseLrc, titleHasBakedLyrics, type LrcLine } from './lrc';
+import {
+  KARAOKE_LYRIC_STYLE_SETTING_KEY,
+  sanitizeLyricStyle,
+  type LyricsPlaybackStatus
+} from './lyricStyle';
 import { MicMonitor, probeMic } from './MicMonitor';
 import { ScoreSession, chromaFromSpectrum, decideScoringMode, dominantClasses, type MicState } from './scoring';
 import { INITIAL_KARAOKE, useKaraokeStore } from './useKaraokeStore';
@@ -25,7 +38,13 @@ export interface OnAir {
 
 export interface KaraokeApi {
   onAir(videoId: string | null): void;
-  lyrics(q: { videoId: string; title: string; artist: string; durationSec: number }): Promise<Result<KaraokeLyricsResult>>;
+  lyrics(q: {
+    videoId: string;
+    title: string;
+    artist: string;
+    durationSec: number;
+    forceRefresh?: boolean;
+  }): Promise<Result<KaraokeLyricsResult>>;
   action(a: Record<string, unknown>): Promise<unknown>;
   setMic(v: { deviceId?: string; noMic?: boolean }): Promise<unknown>;
 }
@@ -44,13 +63,24 @@ interface Turn {
   seenOnAir: boolean;
 }
 
+function clampOffsetMs(ms: number): number {
+  const rounded = Math.round(ms / 100) * 100;
+  return Math.max(-KARAOKE_MAX_OFFSET_MS, Math.min(KARAOKE_MAX_OFFSET_MS, rounded));
+}
+
 export class KaraokeController {
   readonly layer = new KaraokeLayer();
   private snap: KaraokeSnapshot = INITIAL_KARAOKE;
   private lastVideoId: string | null = null;
+  private lastOnAir: OnAir | null = null;
   private lyricsFor: string | null = null;
+  private lyricRequest = 0;
   private lines: LrcLine[] = [];
   private offsetMs = 0;
+  private lyricsStatus: LyricsPlaybackStatus = 'off';
+  private bakedLyricsDetected = false;
+  private forceShowBaked = false;
+  private plainText: string | null = null;
   private turn: Turn | null = null;
   private mic: MicMonitor;
   private micState: MicState = 'unknown';
@@ -61,6 +91,7 @@ export class KaraokeController {
     mic?: MicMonitor
   ) {
     this.mic = mic ?? new MicMonitor();
+    this.layer.setLyricStyle(useKaraokeStore.getState().lyricStyle);
   }
 
   attachAudio(getChroma: (deck: DeckId) => { db: Float32Array; sampleRate: number; fftSize: number } | null): void {
@@ -96,6 +127,27 @@ export class KaraokeController {
     this.snap = snap;
     this.layer.setSnapshot(snap);
     if (snap.flags.scoring && !prev.flags.scoring) void this.checkMic(false);
+    if (snap.flags.lyrics !== prev.flags.lyrics) {
+      if (!snap.flags.lyrics) {
+        this.lyricsStatus = 'off';
+        this.layer.setLyricTime(null);
+        this.publishLyrics();
+      } else if (this.lastOnAir) {
+        if (this.bakedLyricsDetected && !this.forceShowBaked) {
+          this.lyricsStatus = 'hidden-baked';
+          this.publishLyrics();
+        } else if (this.lines.length > 0) {
+          this.layer.setLyrics(this.lines);
+          this.lyricsStatus = 'synced';
+          this.publishLyrics();
+        } else {
+          void this.loadLyrics(this.lastOnAir);
+        }
+      } else {
+        this.lyricsStatus = 'idle';
+        this.publishLyrics();
+      }
+    }
     const cur = snap.current ? snap.singers.find((s) => s.id === snap.current?.singerId) : undefined;
     if (cur && (!this.turn || this.turn.singerId !== cur.id)) this.beginTurn(cur);
     if (!cur && this.turn && this.turn.phase !== 'applause') this.endTurn();
@@ -103,6 +155,50 @@ export class KaraokeController {
 
   addReaction(id: string): void {
     if (this.snap.flags.reactions) this.layer.addReaction(id);
+  }
+
+  setLyricStyle(style: KaraokeLyricStyle, persist = true): void {
+    const clean = sanitizeLyricStyle(style);
+    this.layer.setLyricStyle(clean);
+    useKaraokeStore.getState().setLyricStyle(clean);
+    if (persist && typeof window !== 'undefined') {
+      void window.tubedeckAPI?.setSetting?.(KARAOKE_LYRIC_STYLE_SETTING_KEY, clean);
+    }
+  }
+
+  setForceShowBaked(force: boolean): void {
+    this.forceShowBaked = force;
+    if (!this.lastOnAir) {
+      this.publishLyrics();
+      return;
+    }
+    if (!force && this.bakedLyricsDetected) {
+      this.lyricRequest += 1;
+      this.layer.setLyrics([]);
+      this.layer.setLyricTime(null);
+      this.lyricsStatus = 'hidden-baked';
+      this.publishLyrics();
+      return;
+    }
+    if (force && this.snap.flags.lyrics) {
+      if (this.lines.length > 0) {
+        this.layer.setLyrics(this.lines);
+        this.lyricsStatus = 'synced';
+        this.publishLyrics();
+      } else {
+        void this.loadLyrics(this.lastOnAir);
+      }
+    } else {
+      this.publishLyrics();
+    }
+  }
+
+  refreshLyrics(): void {
+    if (!this.lastOnAir) return;
+    if (this.bakedLyricsDetected && !this.forceShowBaked) {
+      this.forceShowBaked = true;
+    }
+    void this.loadLyrics(this.lastOnAir, true);
   }
 
   private beginTurn(singer: KaraokeSinger): void {
@@ -200,48 +296,142 @@ export class KaraokeController {
   }
 
   private trackChange(onAir: OnAir | null): void {
+    this.lastOnAir = onAir;
     const id = onAir?.videoId ?? null;
     if (id === this.lastVideoId) return;
     this.lastVideoId = id;
+    this.lyricRequest += 1;
     this.api.onAir(id);
     this.lines = [];
     this.layer.setLyrics([]);
     this.lyricsFor = null;
     this.offsetMs = 0;
-    this.publishLyrics();
-    if (onAir && this.snap.flags.lyrics && !titleHasBakedLyrics(onAir.title)) void this.loadLyrics(onAir);
+    this.plainText = null;
+    this.forceShowBaked = false;
+    this.bakedLyricsDetected = onAir ? titleHasBakedLyrics(onAir.title) : false;
+
+    if (!this.snap.flags.lyrics) {
+      this.lyricsStatus = 'off';
+      this.publishLyrics();
+      return;
+    }
+    if (!onAir) {
+      this.lyricsStatus = 'idle';
+      this.publishLyrics();
+      return;
+    }
+    if (this.bakedLyricsDetected) {
+      this.lyricsStatus = 'hidden-baked';
+      this.publishLyrics();
+      return;
+    }
+    void this.loadLyrics(onAir);
   }
 
-  private async loadLyrics(a: OnAir): Promise<void> {
+  private async loadLyrics(a: OnAir, forceRefresh = false): Promise<void> {
+    const request = ++this.lyricRequest;
     this.lyricsFor = a.videoId;
-    const res = await this.api.lyrics({ videoId: a.videoId, title: a.title, artist: a.artist, durationSec: a.durationSec });
-    if (this.lyricsFor !== a.videoId || !res.success || !res.data.found || !res.data.synced) return;
-    this.lines = parseLrc(res.data.synced);
-    this.offsetMs = res.data.offsetMs;
-    this.layer.setLyrics(this.lines);
+    this.lyricsStatus = 'loading';
+    this.plainText = null;
+    this.publishLyrics();
+
+    const res = await this.api.lyrics({
+      videoId: a.videoId,
+      title: a.title,
+      artist: a.artist,
+      durationSec: a.durationSec,
+      ...(forceRefresh ? { forceRefresh: true } : {})
+    });
+    if (request !== this.lyricRequest || this.lyricsFor !== a.videoId) return;
+    if (this.bakedLyricsDetected && !this.forceShowBaked) return;
+
+    if (!res.success) {
+      this.lyricsStatus = this.snap.flags.lyrics ? 'not-found' : 'off';
+      this.publishLyrics();
+      return;
+    }
+
+    if (res.data.found && res.data.synced) {
+      this.lines = parseLrc(res.data.synced);
+      this.offsetMs = clampOffsetMs(res.data.offsetMs);
+      this.plainText = res.data.plainText ?? null;
+      this.layer.setLyrics(this.lines);
+      this.lyricsStatus = !this.snap.flags.lyrics ? 'off' : this.lines.length > 0 ? 'synced' : 'not-found';
+      this.publishLyrics();
+      return;
+    }
+
+    this.lines = [];
+    this.offsetMs = clampOffsetMs(res.data.offsetMs ?? 0);
+    this.layer.setLyrics([]);
+    if (res.data.status === 'plain-only' && res.data.plainText) {
+      this.plainText = res.data.plainText;
+      this.lyricsStatus = 'plain-only';
+    } else {
+      this.plainText = null;
+      this.lyricsStatus = 'not-found';
+    }
+    if (!this.snap.flags.lyrics) this.lyricsStatus = 'off';
     this.publishLyrics();
   }
 
   private publishLyrics(): void {
-    useKaraokeStore.getState().setLyricsInfo(this.lines.length > 0, this.offsetMs);
+    const visibleHas =
+      this.lines.length > 0 && (!this.bakedLyricsDetected || this.forceShowBaked);
+    useKaraokeStore.getState().setLyricsState({
+      has: visibleHas,
+      offsetMs: this.offsetMs,
+      lyricsStatus: this.lyricsStatus,
+      bakedLyricsDetected: this.bakedLyricsDetected,
+      forceShowBaked: this.forceShowBaked,
+      plainText: this.plainText
+    });
   }
 
-  /** Lyrics offset of the song on air (±0.1 s steps; saved in the main process). */
+  /** Lyrics offset of the song on air (±0.1 s steps up to ±30 s; saved in the main process). */
   getOffsetMs(): number {
     return this.offsetMs;
   }
+  getOnAirTimeSec(): number | null {
+    return this.lastOnAir ? this.lastOnAir.timeSec : null;
+  }
+  hasOnAir(): boolean {
+    return this.lastOnAir !== null;
+  }
   hasLyrics(): boolean {
-    return this.lines.length > 0;
+    return this.lines.length > 0 && (!this.bakedLyricsDetected || this.forceShowBaked);
   }
   nudgeOffset(deltaMs: number, setRemote: (videoId: string, ms: number) => Promise<Result<number>>): void {
     if (!this.lastVideoId || this.lines.length === 0) return;
-    this.offsetMs = Math.max(-5000, Math.min(5000, this.offsetMs + deltaMs));
+    this.offsetMs = clampOffsetMs(this.offsetMs + deltaMs);
+    void setRemote(this.lastVideoId, this.offsetMs);
+    this.publishLyrics();
+  }
+  setOffsetMs(nextMs: number, setRemote: (videoId: string, ms: number) => Promise<Result<number>>): void {
+    if (!this.lastVideoId || this.lines.length === 0) return;
+    this.offsetMs = clampOffsetMs(nextMs);
     void setRemote(this.lastVideoId, this.offsetMs);
     this.publishLyrics();
   }
 
+  /** Explicitly aligns the first sung (non-empty) lyric line to the current playback time. */
+  alignFirstLyricNow(
+    playbackSec: number,
+    setRemote: (videoId: string, ms: number) => Promise<Result<number>>
+  ): number | null {
+    if (!this.lastVideoId || this.lines.length === 0 || !Number.isFinite(playbackSec) || playbackSec < 0) {
+      return null;
+    }
+    const firstNonEmpty = this.lines.find((l) => l.text.trim().length > 0);
+    if (!firstNonEmpty) return null;
+    this.offsetMs = clampOffsetMs(firstNonEmpty.timeMs - playbackSec * 1000);
+    void setRemote(this.lastVideoId, this.offsetMs);
+    this.publishLyrics();
+    return this.offsetMs;
+  }
+
   private updateLyricTime(onAir: OnAir | null): void {
-    if (!this.snap.flags.lyrics || !onAir || this.lines.length === 0) {
+    if (!this.snap.flags.lyrics || !onAir || !this.hasLyrics()) {
       this.layer.setLyricTime(null);
       return;
     }

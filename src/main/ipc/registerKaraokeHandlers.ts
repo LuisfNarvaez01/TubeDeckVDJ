@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron';
 import { z } from 'zod';
 import { IPC_CHANNELS } from '../../shared/ipcChannels';
-import type { Result } from '../../shared/types';
+import { KARAOKE_MAX_OFFSET_MS, type Result } from '../../shared/types';
 import type { KaraokeModule } from '../services/karaoke/karaokeModule';
 
 const FlagsPatch = z
@@ -25,8 +25,10 @@ const LyricsQuerySchema = z.object({
   videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
   title: z.string().max(300),
   artist: z.string().max(200),
-  durationSec: z.number().min(0).max(36_000)
+  durationSec: z.number().min(0).max(36_000),
+  forceRefresh: z.boolean().optional()
 });
+const LyricsOffsetSchema = z.number().finite().min(-KARAOKE_MAX_OFFSET_MS).max(KARAOKE_MAX_OFFSET_MS);
 
 async function wrap<T>(fn: () => T | Promise<T>): Promise<Result<T>> {
   try {
@@ -61,7 +63,7 @@ export function registerKaraokeHandlers(mod: KaraokeModule): void {
   );
   ipcMain.handle(IPC_CHANNELS.KARAOKE_LYRICS, (_e, raw: unknown) => wrap(() => lyrics.get(LyricsQuerySchema.parse(raw))));
   ipcMain.handle(IPC_CHANNELS.KARAOKE_LYRICS_OFFSET, (_e, rawId: unknown, rawMs: unknown) =>
-    wrap(() => lyrics.setOffset(z.string().regex(/^[A-Za-z0-9_-]{11}$/).parse(rawId), z.number().parse(rawMs)))
+    wrap(() => lyrics.setOffset(z.string().regex(/^[A-Za-z0-9_-]{11}$/).parse(rawId), LyricsOffsetSchema.parse(rawMs)))
   );
   // song on air (lets an accepted singer's turn start by itself)
   ipcMain.on(IPC_CHANNELS.KARAOKE_EVENT, (_e, raw: unknown) => {

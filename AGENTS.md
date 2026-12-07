@@ -178,3 +178,9 @@ Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas
   - Requisitos del sistema en `docs/requisitos-del-sistema.md`.
 - El diseño de la 3.8 está en `docs/superpowers/specs/2026-12-04-proyecta-3-8-design.md`.
 - El contrato es idéntico en los dos repos. La página del cliente se copió a la nube.
+
+### 2026-12-07 · Codex · feat/p39-p3-karaoke
+- Completado P3: desfase ±30 s persistido, primera línea sincronizable y búsqueda LRCLIB con identidad/versiones, texto sin tiempos y rebúsqueda.
+- Cuatro diseños de letra con carril reservado para promos/QR/OSD, ajuste de líneas largas y modo reducido; controles de Karaoke en Vista Sencilla sobre el deck audible.
+- Corregidas carreras de respuesta al cambiar pista/rebuscar y conservación del desfase mientras llega la letra; «Mostrar de todos modos» solo aplica a la pista actual.
+- Pruebas de SQLite real, IPC, controlador, canvas y controles de Vista Sencilla. Probar en la cabina: tono/sin voz, micrófono y Pantalla 2 física. Capturas e integración visual final a cargo del orquestador, con una sola instancia Electron.

@@ -76,7 +76,7 @@ export function lyricWindow(lines: LrcLine[], tMs: number): LyricWindow {
   return { current: cur.text, next: nextText, progress, index };
 }
 
-/** Karaoke / lyric videos already show the words: nothing is drawn over them. */
+/** Karaoke / lyric videos already show the words: nothing is drawn over them by default. */
 export function titleHasBakedLyrics(title: string): boolean {
-  return /\b(karaoke|lyrics?)\b/i.test(title);
+  return /\b(karaoke|lyrics?|letra|canta\s+conmigo|lyric\s+video|con\s+letra)\b/i.test(title);
 }
