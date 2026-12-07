@@ -15,8 +15,10 @@ export function mergeOverlayConfig(saved: unknown): OverlayConfig {
   if (!isObject(saved)) return base;
   const merged = { ...base } as Record<string, unknown>;
   for (const key of Object.keys(base) as Array<keyof OverlayConfig>) {
+    const basePart = base[key];
     const part = saved[key];
-    if (isObject(part)) merged[key] = { ...base[key], ...part };
+    if (isObject(basePart) && isObject(part)) merged[key] = { ...basePart, ...part };
+    else if (typeof basePart === 'boolean' && typeof part === 'boolean') merged[key] = part;
   }
   const out = merged as unknown as OverlayConfig;
   out.webcam = { ...out.webcam, enabled: false };

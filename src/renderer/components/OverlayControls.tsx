@@ -1,5 +1,5 @@
 import type { ChangeEvent, ReactElement } from 'react';
-import { Frame, Image as ImageIcon, Type, Tv, Camera, Upload } from 'lucide-react';
+import { Frame, Image as ImageIcon, Type, Tv, Camera, Upload, Contrast } from 'lucide-react';
 import type { OverlayConfig, OverlayCorner, VideoFramePreset } from '../video/OverlayCompositor';
 
 interface OverlayControlsProps {
@@ -257,6 +257,26 @@ export function OverlayControls({ config, onChange }: OverlayControlsProps): Rea
           >
             <Camera className="h-3.5 w-3.5" />
             Webcam PiP
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={config.bassGlowEnabled ?? true}
+            onClick={() =>
+              onChange({
+                ...config,
+                bassGlowEnabled: !(config.bassGlowEnabled ?? true)
+              })
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium cursor-pointer ${
+              (config.bassGlowEnabled ?? true)
+                ? 'border-white/25 bg-raised-2 text-ink'
+                : 'border-white/[0.06] bg-raised text-muted'
+            }`}
+          >
+            <Contrast className="h-3.5 w-3.5" />
+            Viñeta reactiva sobria
           </button>
         </div>
       </div>

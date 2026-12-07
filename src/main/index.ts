@@ -1,4 +1,5 @@
 import { app, BrowserWindow, net, session } from 'electron';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -127,13 +128,35 @@ function configureSecurityHeaders(): void {
   });
 }
 
+function resolveAppIcon(): string | undefined {
+  const names = process.platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png', 'icon.ico'];
+  const bases: string[] = [path.resolve(moduleDir, '../../build')];
+  try {
+    bases.push(path.join(app.getAppPath(), 'build'));
+  } catch {
+    // app path unavailable before ready
+  }
+  if (process.resourcesPath) {
+    bases.push(path.join(process.resourcesPath, 'build'), process.resourcesPath);
+  }
+  for (const base of bases) {
+    for (const name of names) {
+      const candidate = path.join(base, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
 function createMainWindow(): BrowserWindow {
+  const icon = resolveAppIcon();
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1200,
     minHeight: 740,
-    backgroundColor: '#0B0E14',
+    backgroundColor: '#000000',
+    ...(icon ? { icon } : {}),
     title: 'Proyecta',
     autoHideMenuBar: true,
     // Dark custom title bar: the app header is the drag area and Windows draws its own
@@ -245,7 +268,8 @@ app.whenReady().then(async () => {
   await proxy.start();
   ramProxy = proxy;
 
-  const displays = new DisplayWindowManager();
+  const appIcon = resolveAppIcon();
+  const displays = new DisplayWindowManager(undefined, undefined, { icon: appIcon });
   displayManager = displays;
 
   const search = new YouTubeSearchService();
