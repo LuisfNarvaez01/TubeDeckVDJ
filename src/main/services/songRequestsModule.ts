@@ -53,12 +53,14 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     getTasteSnapshot: deps.getTasteSnapshot,
     onChange: emit
   });
+  let cloudConnector: CloudMusicConnector | null = null;
   const gateway = new GuestGateway({
     hub,
     search: deps.search,
     getTasteSnapshot: deps.getTasteSnapshot,
     promos: new PromoService(deps.settings),
-    karaoke: deps.karaoke
+    karaoke: deps.karaoke,
+    ecosystemGoogleReview: () => cloudConnector?.getEcosystemGoogleReview() ?? null
   });
   const cloud = new CloudMusicConnector({
     hub,
@@ -70,6 +72,7 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     appVersion: deps.appVersion,
     onChange: emit
   });
+  cloudConnector = cloud;
   const local = new LocalRequestServer({ hub, gateway, settings: deps.settings, onChange: emit });
 
   const snapshot = (): SongRequestsSnapshot => ({

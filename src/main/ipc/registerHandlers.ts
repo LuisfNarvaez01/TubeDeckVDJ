@@ -33,6 +33,7 @@ import { isPrivateRequestSetting } from '../services/SongRequestsService';
 import { buildAutomixInsights } from '../services/automixInsights';
 import { LocalSettingsPatchSchema } from '../services/LocalRequestServer';
 import { GuestPageSettingsSchema } from '../services/SongRequestsService';
+import { parseGoogleReviewUrl } from '../../shared/googleReview';
 import type { SongRequestsModule } from '../services/songRequestsModule';
 import type { KaraokeModule } from '../services/karaoke/karaokeModule';
 import { registerKaraokeHandlers } from './registerKaraokeHandlers';
@@ -452,6 +453,13 @@ export function registerIpcHandlers(services: MainServices): void {
     });
   ipcMain.handle(IPC_CHANNELS.REQUESTS_PAGE_SETTINGS, (_event, raw: unknown) =>
     snapshotAfter(() => requireRequests().hub.setPageSettings(GuestPageSettingsSchema.partial().parse(raw)))
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_OPEN_REVIEW_URL, (_event, raw: unknown) =>
+    wrapResult(() => {
+      const safe = parseGoogleReviewUrl(z.string().max(500).parse(raw));
+      if (!safe) throw new Error('Enlace de reseña en Google no válido.');
+      return shell.openExternal(safe);
+    })
   );
   ipcMain.handle(IPC_CHANNELS.REQUESTS_CHAT_SEND, (_event, raw: unknown) =>
     snapshotAfter(() => requireRequests().cloud.sendChat(ChatTextSchema.parse(raw)))

@@ -98,6 +98,7 @@ export const IPC_CHANNELS = {
   REQUESTS_SET_DJ_PRESENT: 'requests:set-dj-present',
   REQUESTS_ALERT: 'requests:alert',
   REQUESTS_PICK_LOGO: 'requests:pick-logo',
+  REQUESTS_OPEN_REVIEW_URL: 'requests:open-review-url',
   CLOUD_REQUESTS_LINK_ACCOUNT: 'cloud-requests:link-account',
   KARAOKE_SNAPSHOT: 'karaoke:snapshot',
   KARAOKE_EVENT: 'karaoke:event',

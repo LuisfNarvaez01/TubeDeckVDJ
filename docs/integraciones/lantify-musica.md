@@ -96,7 +96,7 @@ Base: `https://musica.lantifypos.com/<venueId>` (la página) y `https://api.lant
 
 | Método y ruta | Cuerpo | Respuesta |
 |---|---|---|
-| `GET …/api/info` | — | `{ venueName, online, accepting, nowPlaying: { title, artist } \| null, upNext: { title, artist } \| null, promo: PromoCard \| null, karaoke: Karaoke \| null, theme: Theme \| null }` (`promo` y `karaoke`, 3.8.0: `null` si el PC no los manda o está desconectado) |
+| `GET …/api/info` | — | `{ venueName, online, accepting, nowPlaying: { title, artist } \| null, upNext: { title, artist } \| null, promo: PromoCard \| null, karaoke: Karaoke \| null, googleReview: GoogleReviewInfo \| null, theme: Theme \| null }` (`promo` y `karaoke`, 3.8.0; `googleReview`, 3.9.0: `null` si el PC no los manda o está desconectado) |
 | `GET …/api/search?q=` | — | `{ items: GuestTrack[] }` (máx. 12, ya filtrados: 90–600 s, sin basura). `503` si el DJ no está conectado. |
 | `POST …/api/requests` | `{ client, table?, guest?, videoId?, query?, singer? }` | `201 GuestRequestView` · `429 { error }` límite · `400 { error }`. `singer: { name, table? }` (3.8.0) = turno para cantar: es el pedido normal más el cantante (`name` ≤ 20, `table` ≤ 40); sin nombre válido se ignora. |
 | `POST …/api/react` | `{ client, id }` (3.8.0) | `202 { ok }` · `400` id fuera de la lista o `client` inválido · `409` si `info.karaoke.reactions` no es `true` · `429` más de 1 cada 2 s por dispositivo · `503` sin DJ |
@@ -122,6 +122,9 @@ type PromoCard = { kind: 'card'; type: '2x1' | 'percent' | 'coupon' | 'happyhour
 type Singer = { name: string /* ≤20 */; table?: string };
 type Karaoke = { signup: boolean; reactions: boolean; singer: Singer | null; nextSinger: Singer | null; voting: { kind: 'stars' | 'duel'; endsAt: number /* ms epoch */; a?: string; b?: string } | null };
 // Reacciones: clap | fire | heart | mic | hands | star | party | love
+// 3.9.0 (opcional: una nube vieja o un Proyecta viejo lo ignoran)
+type GoogleReviewConfig = { enabled: boolean; url: string; message: string; source?: 'ecosystem' | 'local' };
+type GoogleReviewInfo = { url: string; venueName: string; message: string; source: 'ecosystem' | 'local' };
 type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: string; at: string };
 ```
 
@@ -131,7 +134,7 @@ type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: strin
 
 | Dirección | Mensaje | Uso |
 |---|---|---|
-| objeto → PC | `{ t:'ready', chat: ChatMessage[], autopilot: AutopilotRules }` | tras autenticar; últimos 50 mensajes y el piloto automático vigente |
+| objeto → PC | `{ t:'ready', chat: ChatMessage[], autopilot: AutopilotRules, googleReview?: GoogleReviewConfig \| null }` | tras autenticar; últimos 50 mensajes, piloto automático vigente y reseña de Google del negocio (3.9.0, opcional; Proyecta la guarda en disco para seguir usándola en LAN sin internet) |
 | objeto → PC | `{ t:'req', rid, op:'search', q }` | búsqueda del cliente (responder en ≤ 8 s) |
 | objeto → PC | `{ t:'req', rid, op:'request', body, clientKey }` | pedido nuevo; `clientKey` = sha256(ip + client). Desde 3.8.0 `body` puede traer `singer: { name, table? }` (turno para cantar) y la respuesta `201` el mismo `GuestRequestView` con `position` / `ahead` |
 | objeto → PC | `{ t:'react', id, client? }` | (3.8.0) reacción de un huésped; `id` ∈ `clap\|fire\|heart\|mic\|hands\|star\|party\|love`. La nube descarta ids fuera de la lista y aplica 1 cada 2 s por dispositivo; solo llega con `info.karaoke.reactions === true`. Campo opcional `client`: clave opaca del dispositivo (SHA-256 hex del identificador de la nube, 24 caracteres como máximo) para que el PC limite por dispositivo en vez de usar cubos anónimos; si falta, el PC usa el cubo anónimo. Sin respuesta |
@@ -141,7 +144,7 @@ type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: strin
 | objeto → PC | `{ t:'autopilot', rules: AutopilotRules }` | la caja cambió el piloto automático |
 | PC → objeto | `{ t:'res', rid, status, body }` | respuesta (`status` HTTP que verá el cliente) |
 | PC → objeto | `{ t:'view', view: GuestRequestView }` | estado nuevo de un pedido (caché para `GET requests/:id`); desde 3.8.0 puede traer `position` y `ahead` (número o `null`) |
-| PC → objeto | `{ t:'info', info: { venueName, accepting, nowPlaying, upNext?, promo?, karaoke? } }` | cada cambio de canción, de la que sigue o de nombre. `upNext` (26 nov 2026) es la siguiente canción de la cola (`{ title, artist }` o `null`); un PC viejo que no la manda queda en `null`. `promo` y `karaoke` (3.8.0, `PromoCard` / `Karaoke`, ver arriba) también son opcionales y se limpian al guardar. En la nube **solo** viaja la tarjeta (`kind:'card'`): un flyer o cualquier imagen / URL de imagen / `data:` se descarta entero (`promo` queda `null`). El flyer con imagen solo existe en la LAN (`info.promo = { kind:'flyer', id, title? }`, `/api/promo/:id.jpg`) |
+| PC → objeto | `{ t:'info', info: { venueName, accepting, nowPlaying, upNext?, promo?, karaoke?, googleReview? } }` | cada cambio de canción, de la que sigue o de nombre. `upNext` (26 nov 2026) es la siguiente canción de la cola (`{ title, artist }` o `null`); un PC viejo que no la manda queda en `null`. `promo` y `karaoke` (3.8.0, `PromoCard` / `Karaoke`, ver arriba) y `googleReview` (3.9.0, `GoogleReviewInfo \| null`) también son opcionales y se limpian al guardar. En la nube **solo** viaja la tarjeta (`kind:'card'`): un flyer o cualquier imagen / URL de imagen / `data:` se descarta entero (`promo` queda `null`). El flyer con imagen solo existe en la LAN (`info.promo = { kind:'flyer', id, title? }`, `/api/promo/:id.jpg`) |
 | PC → objeto | `{ t:'chat', text }` | mensaje del DJ (el objeto le pone id, `from:'dj'`, hora y lo guarda) |
 | PC → objeto | `{ t:'desk', desk: { djPresent, pending } }` | solo vinculado a un negocio, cuando cambia. Con DJ, `pending: []` |
 | PC → objeto | `{ t:'alert', alert: { kind, text } }` | una canción no cargó o se saltó; el objeto la guarda solo sin DJ |
@@ -161,6 +164,7 @@ Cerrar con `4003` = secreto inválido (Proyecta muestra "Vincula de nuevo"). El 
 - **Un solo QR por mesa (solo Lantify POS):** si el negocio tiene el pedido desde la mesa activo, el QR de la mesa es el de la página del negocio (carta + "Pedir canciones"). Si no, el QR es el de la página de música.
 - **Botón "volver a la carta" (lo pone el Worker, no la página de Proyecta):** en un local vinculado con página publicada, el Worker pone un `<a class="lf-carta">` en el hueco `<!--nav-extra-->` de la barra de Proyecta y suma sus estilos a `/app.css`. Con `carta=<código>` dice "Pedir de la carta" y vuelve a `/m/<slug>?mesa=<código>`; sin él, "Ver la carta" → `/m/<slug>`. Un local independiente no lo lleva. La página de Proyecta no cambia; en la red local (sin nube) no hay botón.
 - **Publicidad de Lantify (la pone el Worker, en todos los locales):** el "by Lantify" de la barra pasa a ser `<a class="pnav-by" href="https://lantifypos.com/" target="_blank">` y antes del `<script src="/app.js">` va una tarjeta `<aside class="lf-promo">` ("¿Tienes un restaurante o un bar?" → lantifypos.com, en otra pestaña para no perder el pedido). Para que funcione, la página de Proyecta debe conservar literal `<span class="pnav-by">by Lantify</span>` y `<script src="/app.js"></script>`. En la red local no aparece.
+- **Califica en Google (3.9.0):** si `info.googleReview` trae un enlace HTTPS válido de Google, el modal `#grev` aparece 1,5 s después de que un pedido del celular pase a `queued` o `playing` (nunca encima de `#promo`). Guarda `grevUntil` en `localStorage` bajo el mismo `venueKey` (30 días si cierra o pulsa "Ahora no", 180 días si pulsa "Calificar en Google" o "Ya califiqué"). Como el servidor LAN y la nube usan orígenes distintos, ese cooldown es independiente entre LAN y nube.
 
 ## Chat DJ ↔ POS
 

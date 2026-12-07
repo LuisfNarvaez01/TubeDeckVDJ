@@ -6,6 +6,7 @@
  * so the booth works the same with or without Lantify POS.
  */
 import { z } from 'zod';
+import { googleReviewSchema, parseGoogleReviewUrl } from '../../shared/googleReview';
 import type {
   AutopilotRules,
   DeskState,
@@ -53,7 +54,8 @@ export const GuestPageSettingsSchema = z.object({
   venueName: z.string().trim().max(60),
   wifiName: z.string().trim().max(60),
   qrOnScreen: z.boolean(),
-  logoDataUrl: z.union([z.literal(''), z.string().max(MAX_LOGO_DATA_URL).regex(LOGO_DATA_URL)])
+  logoDataUrl: z.union([z.literal(''), z.string().max(MAX_LOGO_DATA_URL).regex(LOGO_DATA_URL)]),
+  googleReview: googleReviewSchema.optional()
 });
 
 /** Readable text for guests (never the internal code). */
@@ -229,11 +231,19 @@ export class SongRequestsService {
   }
 
   getPageSettings(): GuestPageSettings {
-    return { ...this.page };
+    return {
+      ...this.page,
+      ...(this.page.googleReview ? { googleReview: { ...this.page.googleReview } } : {})
+    };
   }
 
   setPageSettings(patch: Partial<GuestPageSettings>): GuestPageSettings {
-    this.page = GuestPageSettingsSchema.parse({ ...this.page, ...patch });
+    const parsed = GuestPageSettingsSchema.parse({ ...this.page, ...patch });
+    if (parsed.googleReview) {
+      const safeUrl = parseGoogleReviewUrl(parsed.googleReview.url) ?? '';
+      parsed.googleReview = { ...parsed.googleReview, url: safeUrl, source: 'local' };
+    }
+    this.page = parsed;
     this.settings.setSetting(SETTING_PAGE, this.page);
     for (const l of this.pageListeners) l(this.page);
     this.emit();

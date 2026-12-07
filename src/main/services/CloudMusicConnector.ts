@@ -15,6 +15,7 @@
  * as `autopilot` and the hub applies them only while no DJ is in the booth.
  */
 import { z } from 'zod';
+import { googleReviewSchema, parseGoogleReviewUrl, type GoogleReviewConfig } from '../../shared/googleReview';
 import type { ChatMessage, CloudConnection, CloudRequestStatus, NowPlayingInfo, UpNextInfo } from '../../shared/types';
 import type { GuestGateway } from './GuestGateway';
 import type { KaraokeService } from './karaoke/KaraokeService';
@@ -55,6 +56,7 @@ interface StoredCloud {
   venueId: string;
   hostSecret: string;
   business: { name: string; slug: string } | null;
+  googleReview?: GoogleReviewConfig | null;
 }
 
 export interface CloudMusicDeps {
@@ -75,7 +77,8 @@ export interface CloudMusicDeps {
 const VenueSchema = z.object({
   venueId: z.string().regex(/^[a-z0-9]{8}$/),
   hostSecret: z.string().min(16).max(200),
-  business: z.object({ name: z.string().max(200), slug: z.string().max(200) }).nullish()
+  business: z.object({ name: z.string().max(200), slug: z.string().max(200) }).nullish(),
+  googleReview: googleReviewSchema.nullish()
 });
 
 const ChatSchema = z.object({
@@ -124,7 +127,9 @@ export class CloudMusicConnector implements RequestConnector {
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
     const raw = VenueSchema.safeParse(deps.settings.getSetting<unknown>(SETTING_CLOUD, null));
-    this.stored = raw.success ? { ...raw.data, business: raw.data.business ?? null } : null;
+    this.stored = raw.success
+      ? { ...raw.data, business: raw.data.business ?? null, googleReview: raw.data.googleReview ?? null }
+      : null;
     this.connection = this.stored ? 'offline' : 'unregistered';
     deps.hub.registerConnector(this);
     deps.hub.onPageChange(() => this.sendInfo());
@@ -158,6 +163,10 @@ export class CloudMusicConnector implements RequestConnector {
 
   // ---------------------------------------------------------------- status
 
+  getEcosystemGoogleReview(): GoogleReviewConfig | null {
+    return this.stored?.googleReview ? { ...this.stored.googleReview } : null;
+  }
+
   getStatus(): CloudRequestStatus {
     return {
       registered: Boolean(this.stored),
@@ -167,7 +176,8 @@ export class CloudMusicConnector implements RequestConnector {
       url: this.guestUrl(),
       qrSvgDataUrl: this.qrSvg,
       qrPngDataUrl: this.qrPng,
-      error: this.error
+      error: this.error,
+      googleReview: this.getEcosystemGoogleReview()
     };
   }
 
@@ -271,7 +281,7 @@ export class CloudMusicConnector implements RequestConnector {
     const parsed = VenueSchema.safeParse(await res.json().catch(() => null));
     if (!parsed.success) throw new Error(fallback);
     this.disconnect();
-    this.stored = { ...parsed.data, business: parsed.data.business ?? null };
+    this.stored = { ...parsed.data, business: parsed.data.business ?? null, googleReview: parsed.data.googleReview ?? null };
     this.deps.settings.setSetting(SETTING_CLOUD, this.stored);
     this.chat = [];
     this.error = null;
@@ -414,6 +424,22 @@ export class CloudMusicConnector implements RequestConnector {
           const p = ChatSchema.safeParse(m);
           return p.success ? [p.data] : [];
         });
+        if (this.stored && 'googleReview' in frame) {
+          if (frame.googleReview === null) {
+            this.stored = { ...this.stored, googleReview: null };
+            this.deps.settings.setSetting(SETTING_CLOUD, this.stored);
+          } else {
+            const parsedReview = googleReviewSchema.safeParse(frame.googleReview);
+            if (parsedReview.success) {
+              const validUrl = parseGoogleReviewUrl(parsedReview.data.url);
+              this.stored = {
+                ...this.stored,
+                googleReview: validUrl ? { ...parsedReview.data, url: validUrl, source: 'ecosystem' } : null
+              };
+              this.deps.settings.setSetting(SETTING_CLOUD, this.stored);
+            }
+          }
+        }
         this.startPing();
         this.sendInfo();
         this.pushOpenViews();

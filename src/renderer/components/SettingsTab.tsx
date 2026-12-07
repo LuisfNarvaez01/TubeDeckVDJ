@@ -22,6 +22,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { YouTubeAccountCard } from './YouTubeAccess';
 import { MediaCacheCard } from './MediaCacheCard';
 import { SongRequestsCard } from './SongRequestsCard';
+import { GoogleReviewSettings } from './GoogleReviewSettings';
 import { PromosSettings } from './PromosSettings';
 import { KaraokeSettings } from './KaraokeSettings';
 import { AccountCard, BoothCard, VenueBrandCard } from './SettingsAccount';
@@ -153,6 +154,7 @@ export function SettingsTab({
             <BoothCard />
             <SongRequestsCard />
             <VenueBrandCard />
+            <GoogleReviewSettings />
           </Stack>
         ) : null}
 
