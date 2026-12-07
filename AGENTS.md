@@ -144,6 +144,19 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
 
+### 2026-12-07 · Antigravity · Proyecta 3.9.0 en main (sin publicar)
+- Spec aprobado por Claude Opus 5.5 (`docs/superpowers/specs/2026-12-07-proyecta-3-9-design.md`) e implementado en 5 worktrees paralelos (`A`, `B1`, `B2`, `C`, `D`) + revisión final con 3 revisores y corrección de los 15 hallazgos (`e11a9d3`). Pruebas actuales en verde: **81 archivos / 400 pruebas**, `typecheck` y `build` OK.
+- **Bloque A (Reseña Google):** `src/shared/googleReview.ts`, `GoogleReviewSettings.tsx`, `SongRequestsService.ts`, `CloudMusicConnector.ts`, `GuestGateway.ts`, `localRequestPage.ts` (modal `#grev`, cooldown `30d`/`180d`, marcadores intocables intactos) y `docs/integraciones/lantify-musica.md`.
+- **Bloque B1 (Vista Sencilla):** `SimpleBoothView.tsx`, `simpleMode` en `SearchBrowserTab.tsx`/`QueueTab.tsx`/`LocalLibraryTab.tsx`, selector `Vista: DJ | Sencilla` en `App.tsx` sin desmontar `<audio>` ni `<canvas ref={masterCanvasRef}>` (verificado en Electron: `sameCanvas: true` y captura 1366×768 OK).
+- **Bloque B2 (Paridad VirtualDJ):** `CueLoopTempoController.ts` (`÷2`/`×2`/`Reloop`, `Quantize` con `BeatPhase`, `Slip Mode` y renombrar Hot Cues), `DeckPanel.tsx` (tono real `-4..+4` AudioWorklet + `Sin voz` sincronizado con `useKaraokeAudioStore`), `JogWheel.tsx` (`VINYL | CDJ`), `MixerCenter.tsx` + `faderStart.ts` (`F.START` manual).
+- **Bloque C (Modo Pulso):** `src/renderer/dj/pulso/*` (`silenceTrim.ts`, `transitionPlanner.ts`, `transitionCurves.ts`, `energyCurve.ts`, `tandaPlanner.ts`), `PulsoControl.tsx`, `usePulsoStore.ts`, `automixInsights.ts`, `QueueAndAutomixEngine.ts` (apagado por defecto = paridad 3.8) y migración SQLite v6 (`cue_in_sec`).
+- **Bloque D (Historial VirtualDJ):** `vdjHistoryParser.ts`, `VdjHistoryService.ts` (solo lectura incremental, SQLite v5), `VdjHistoryPanel.tsx`, `VdjHistorySettings.tsx`, `vdjQueueBuilder.ts`, `shared/externalHistory.ts` conectado a `buildAutomixInsights` en `registerHandlers.ts:795`.
+- **Pendiente para Lantify:**
+  - Copiar `docs/integraciones/lantify-musica.md` al repo de Lantify POS (mantener idéntico).
+  - Copiar `src/main/services/localRequestPage.ts` (`GUEST_HTML`, `GUEST_CSS`, `GUEST_JS`) a `cloud/api-worker/src/musicPage.ts`.
+  - En `cloud/api-worker/src/music.ts` (`MusicRoom` / endpoints `/v1/music/*`): dejar pasar el campo opcional `googleReview` dentro de `t: 'info'` (`GET .../api/info`) y enviarlo en `t: 'ready'` cuando el negocio vinculado configure su enlace de reseñas en Administración de Lantify POS.
+- **Probar en la cabina (hardware real):** (1) Pantalla 2 a 60 fps al alternar `DJ ↔ Sencilla`; (2) tono real `-4..+4` y `Sin voz` en el instalador empaquetado; (3) detección real de carpeta `VirtualDJ/History` en Windows; (4) Smart Cue In/Outro y curvas `eq-swap` / `filter-sweep` / `echo-cut` de Pulso en parlantes. *(Nota: `src/renderer/styles/index.css` tenía cambios locales sin commitear previos al arranque — se dejaron intactos.)*
+
 ### 2026-12-07 · Claude Code · 3.8.0 publicada
 - Este archivo `AGENTS.md` se creó como contexto compartido con Antigravity y Codex.
 - 3.8.0 en `main` (`b6a02dc`, tag `v3.8.0`), con el instalador publicado. La nube de Lantify está desplegada (`b0e037d3`).
