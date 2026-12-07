@@ -15,11 +15,11 @@ Constraints: Deck A and Deck B must be unmistakable everywhere; fonts bundled lo
 
 ## Direction contract
 
-seed: seed:3b2bb725dadbec4e (challenger chosen by the user: pop-culture-shelf-streaming-title-card-wall), palette chosen by the user: black + emerald and gold.
+seed: seed:3b2bb725dadbec4e (challenger chosen by the user: pop-culture-shelf-streaming-title-card-wall). Current palette per AGENTS.md and DESIGN.md: pure black + cyan and magenta.
 
 THESIS: The booth reads like a streaming home screen at night: artwork is the colour, the thing in focus lifts and everything else steps back. Refuses the category default of grey hardware panels with neon accents.
 
-OWN-WORLD: Green-tinted black ground (#0A0F0D), surfaces #131A17 / #1B2420, hairlines in warm white at 6–8 %. Colour comes from thumbnails and video; Deck A emerald #10D9A0, Deck B gold #F5C542, on-air/live warm white #FFF4DC, danger red only for destructive actions. One humanist UI face (Figtree, bundled) with tabular numerals for clocks/BPM; rounded 8–10 px tiles, pill filters.
+OWN-WORLD: Pure black ground (#000000), surfaces #0b0b0d / #151518, neutral white hairlines at 6–8 %. Colour comes from thumbnails and video; Deck A cyan #22e1f0, Deck B magenta #ff4fa8, on-air/live cool white #f0fdff, danger red only for destructive actions. One humanist UI face (Figtree, bundled) with tabular numerals for clocks/BPM; rounded 8–10 px tiles, pill filters.
 
 STORY: The operator sees which deck is on air at a glance (it lifts, the other steps back), what plays next and when, and browses YouTube exactly as on YouTube.
 

@@ -2,7 +2,7 @@
 @import "@fontsource-variable/figtree";
 @import "./motion.css";
 
-/* Design tokens: streaming-wall world, black + emerald (Deck A) and gold (Deck B). */
+/* Design tokens: streaming-wall world, black + cyan (Deck A) and magenta (Deck B). */
 @theme {
   --color-ground: #000000;
   --color-surface: #0b0b0d;
@@ -296,7 +296,6 @@
   .px-splash .px-wave:nth-of-type(2) { animation-delay: 1.7s; border-color: rgba(34, 225, 240, 0.3); }
   .px-splash .px-word {
     opacity: 0;
-    filter: blur(8px);
     transform: translateY(8px);
     animation: px-word 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.75s forwards;
   }
@@ -316,7 +315,7 @@
   @keyframes px-eq { from { transform: scaleY(1); } to { transform: scaleY(0.45); } }
   @keyframes px-spin { to { transform: rotate(360deg); } }
   @keyframes px-wave { 0% { opacity: 0.9; transform: scale(0.6); } 100% { opacity: 0; transform: scale(3.4); } }
-  @keyframes px-word { to { opacity: 1; filter: blur(0); transform: none; } }
+  @keyframes px-word { to { opacity: 1; transform: none; } }
   @keyframes px-fade { to { opacity: 1; } }
   @keyframes px-reveal {
     0% { clip-path: circle(0% at 50% 42%); filter: brightness(1.4); }
@@ -329,5 +328,28 @@
       animation-iteration-count: 1 !important;
     }
     .px-splash .px-wave { display: none; }
+  }
+
+  /* The saved motion setting also applies to the restored opening and drawers. */
+  html[data-motion="suave"] .px-splash *,
+  html[data-motion="apagado"] .px-splash * {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+  html[data-motion="suave"] .px-splash .px-wave,
+  html[data-motion="apagado"] .px-splash .px-wave {
+    display: none;
+  }
+  html[data-motion="suave"] .px-reveal,
+  html[data-motion="suave"] .animate-drawer-in,
+  html[data-motion="suave"] .animate-modal-in {
+    animation: px-fade 160ms ease-out both;
+  }
+  html[data-motion="apagado"] .px-reveal,
+  html[data-motion="apagado"] .animate-drawer-in,
+  html[data-motion="apagado"] .animate-modal-in,
+  html[data-motion="apagado"] .animate-pad-flash {
+    animation: none !important;
   }
 }

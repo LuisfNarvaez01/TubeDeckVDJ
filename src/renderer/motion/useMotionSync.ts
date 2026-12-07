@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { getKaraokeController } from '../karaoke/KaraokeController';
 import type { OverlayCompositor } from '../video/OverlayCompositor';
-import { isMotionLevel, MOTION_SETTING_KEY, useMotionStore, type MotionLevel } from './motionLevel';
+import { MOTION_SETTING_KEY, useMotionStore, type MotionLevel } from './motionLevel';
 
 /** Saves the user's pick (and applies it right away). */
 export function chooseMotionLevel(level: MotionLevel): void {
@@ -27,22 +27,7 @@ export function useMotionSync(getCompositor: () => OverlayCompositor): void {
       if (s.level !== prev.level) apply(s.level);
     });
 
-    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-    const onMq = (): void => store.getState().setPrefersReduced(Boolean(mq?.matches));
-    onMq();
-    mq?.addEventListener?.('change', onMq);
-
-    let cancelled = false;
-    void window.tubedeckAPI?.getSetting?.<string | null>(MOTION_SETTING_KEY, null).then((res) => {
-      if (cancelled || !res?.success) return;
-      if (isMotionLevel(res.data)) store.getState().setSaved(res.data);
-    });
-
-    return () => {
-      cancelled = true;
-      unsub();
-      mq?.removeEventListener?.('change', onMq);
-    };
+    return unsub;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }

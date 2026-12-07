@@ -5,6 +5,7 @@ import { OutputWindowView } from './components/OutputWindowView';
 import { ProyectaSplash } from './components/ProyectaSplash';
 import { AccountSignIn } from './components/AccountGate';
 import { useAccountStore } from './store/useAccountStore';
+import { useMotionPreference } from './motion/useMotionPreference';
 import type { AccountStatus } from '../shared/types';
 import './styles/index.css';
 
@@ -23,6 +24,7 @@ const REVEAL_MS = 950;
  * Once the app is open it is never closed for an account change: the music keeps playing.
  */
 function Root(): React.ReactElement {
+  useMotionPreference();
   const status = useAccountStore((s) => s.status);
   const setStatus = useAccountStore((s) => s.setStatus);
   const [minDone, setMinDone] = useState(false);

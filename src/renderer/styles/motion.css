@@ -6,6 +6,7 @@
 @keyframes px-disc-spin { to { transform: rotate(360deg); } }
 @keyframes px-shimmer-run { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes px-item-in { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+@keyframes px-item-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes px-resolve-run { 0% { transform: translateX(-120%); } 100% { transform: translateX(320%); } }
 
 /* Disc of the deck: the album art keeps turning while the track plays */
@@ -23,11 +24,11 @@ html[data-motion="completo"] .px-disc[data-spin="true"] {
   transform: translateX(-100%);
 }
 html[data-motion="completo"] .px-shimmer::before { animation: px-shimmer-run 1.5s ease-in-out infinite; }
-html[data-motion="suave"] .px-shimmer::before { animation: px-shimmer-run 3s ease-in-out infinite; }
+html[data-motion="suave"] .px-shimmer::before { animation: px-item-fade 400ms ease-out both; }
 
 /* Queue items slide in when they are added */
 html[data-motion="completo"] .px-queue-item { animation: px-item-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-html[data-motion="suave"] .px-queue-item { animation: px-item-in 200ms ease-out both; }
+html[data-motion="suave"] .px-queue-item { animation: px-item-fade 200ms ease-out both; }
 
 /* "Resolviendo": the dashed line under a song that is still being found */
 .px-resolving { overflow: hidden; height: 2px; }
@@ -62,4 +63,22 @@ html[data-motion="apagado"] .animate-pulse {
 html[data-motion="apagado"] .px-switch,
 html[data-motion="apagado"] .px-switch > span {
   transition: none !important;
+}
+
+html[data-motion="suave"] .animate-spin,
+html[data-motion="suave"] .animate-pulse {
+  animation: none !important;
+}
+
+html[data-motion="apagado"] *,
+html[data-motion="apagado"] *::before,
+html[data-motion="apagado"] *::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .px-disc, .px-shimmer::before, .px-queue-item, .px-resolving::after,
+  .animate-spin, .animate-pulse, .animate-drawer-in, .animate-modal-in {
+    animation: none !important;
+  }
 }

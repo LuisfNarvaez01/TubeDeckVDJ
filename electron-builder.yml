@@ -21,6 +21,10 @@ files:
   - "!*.config.*"
   - "!tsconfig*.json"
 extraResources:
+  - from: build/icon.ico
+    to: icon.ico
+  - from: build/icon.png
+    to: icon.png
   - from: node_modules/sql.js/dist/sql-wasm.wasm
     to: sql-wasm.wasm
   - from: resources/bin

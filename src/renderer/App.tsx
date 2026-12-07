@@ -54,6 +54,7 @@ import { MixerCenter } from './components/MixerCenter';
 import { OverlayControls } from './components/OverlayControls';
 import { QueueTab } from './components/QueueTab';
 import { PulsoControl } from './components/PulsoControl';
+import { activateDialogFocus } from './controllers/dialogFocus';
 import { RequestsTab } from './components/RequestsTab';
 import { currentCandidate, pickUpNext, queueRequestOrder, SongRequestBridge } from './dj/SongRequestBridge';
 import { PromoDriver } from './video/promoDriver';
@@ -2390,14 +2391,14 @@ export function App(): ReactElement {
 
   useEffect(() => {
     if (!settingsDrawerOpen && !framesDrawerOpen) return;
-    const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
+    const dialog = document.querySelector<HTMLElement>(
+      settingsDrawerOpen ? '[aria-label="Ajustes del Sistema"][role="dialog"]' : '[aria-label="Marcos y Visuales"][role="dialog"]'
+    );
+    if (!dialog) return;
+    return activateDialogFocus(dialog, () => {
       setFramesDrawerOpen(false);
       setSettingsDrawerOpen(false);
-    };
-    window.addEventListener('keydown', onEscape);
-    return () => window.removeEventListener('keydown', onEscape);
+    });
   }, [settingsDrawerOpen, framesDrawerOpen]);
 
   const handleToggleCueMonitor = async (deck: DeckId) => {
@@ -3895,6 +3896,7 @@ export function App(): ReactElement {
           <aside
             role="dialog"
             aria-label="Marcos y Visuales"
+            aria-modal="true"
             className="animate-drawer-in flex h-full w-[440px] max-w-[95vw] flex-col border-l border-t border-white/[0.08] bg-surface shadow-2xl"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-surface px-4 py-3">
@@ -3933,6 +3935,7 @@ export function App(): ReactElement {
           <aside
             role="dialog"
             aria-label="Ajustes del Sistema"
+            aria-modal="true"
             className="animate-drawer-in flex h-full w-[880px] max-w-[95vw] flex-col border-l border-t border-white/[0.08] bg-surface shadow-2xl"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-surface px-4 py-3">
