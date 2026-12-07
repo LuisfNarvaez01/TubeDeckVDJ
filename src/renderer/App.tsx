@@ -107,10 +107,12 @@ import {
   isSilenceTrimInhibited,
   shouldRunPulsoSilenceTrim,
   stepSmartCueIn,
+  resetSmartOutro,
+  clearOutroPending,
   stepSmartOutro,
   type SilenceTrimState
 } from './dj/pulso/silenceTrim';
-import { evaluatePulsoTransitionCurve, resetPulsoDeckDsp } from './dj/pulso/transitionCurves';
+import { evaluatePulsoTransitionCurve, hasPulsoManualMixerEdit, capturePulsoDeckSnapshot, restorePulsoDeckSnapshot, type PulsoDeckSnapshot } from './dj/pulso/transitionCurves';
 import { planPulsoTransition, type PulsoTransitionStrategy } from './dj/pulso/transitionPlanner';
 import { useDeckStore } from './store/useDeckStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -156,6 +158,7 @@ interface CrossfadeAnimationState {
   pauseOutgoingOnComplete: boolean;
   pulsoStrategy?: PulsoTransitionStrategy | null;
   pulsoEchoActive?: boolean;
+  pulsoSnapshots?: Partial<Record<DeckId, PulsoDeckSnapshot>>;
 }
 
 function formatClock(totalSec: number): string {
@@ -781,37 +784,69 @@ export function App(): ReactElement {
     [ensureAudioInitialized, stopCuePreview]
   );
 
-  const syncPulsoEchoOff = useCallback(
-    (deck: DeckId) => {
-      const st = useDeckStore.getState().decks[deck];
-      if (st.audioFx.echo.enabled) {
-        setDeckPatch(deck, {
-          audioFx: {
-            ...st.audioFx,
-            echo: { ...st.audioFx.echo, enabled: false }
-          }
-        });
-      }
-    },
-    [setDeckPatch]
-  );
-
   const resetActivePulsoTransitionDsp = useCallback(
-    (dsp: AudioDspEngine | null | undefined) => {
+    (dsp: AudioDspEngine | null | undefined, manual = false) => {
       const anim = crossfadeAnimRef.current;
       if (!anim?.active || !anim.pulsoStrategy) return;
-      const { fromDeck, toDeck, pulsoStrategy, pulsoEchoActive } = anim;
       anim.pulsoStrategy = null;
       anim.pulsoEchoActive = false;
-      resetPulsoDeckDsp(dsp, fromDeck);
-      resetPulsoDeckDsp(dsp, toDeck);
-      if (pulsoStrategy === 'echo-cut' || pulsoEchoActive) {
-        syncPulsoEchoOff(fromDeck);
-        syncPulsoEchoOff(toDeck);
-      }
+      restorePulsoDeckSnapshot(dsp, anim.fromDeck, anim.pulsoSnapshots?.[anim.fromDeck]);
+      restorePulsoDeckSnapshot(dsp, anim.toDeck, anim.pulsoSnapshots?.[anim.toDeck]);
+      if (manual) usePulsoStore.getState().setOperatorNote('Recorte omitido (control manual)');
     },
-    [syncPulsoEchoOff]
+    []
   );
+
+  useEffect(() => {
+    const unsubMixer = useMixerStore.subscribe((state, previous) => {
+      const anim = crossfadeAnimRef.current;
+      const dsp = dspRef.current;
+      if (!anim?.active || !anim.pulsoStrategy || !dsp) return;
+      const changed = (['A', 'B'] as const).filter((d) => {
+        return hasPulsoManualMixerEdit(previous.channels[d], state.channels[d]);
+      });
+      if (!changed.length) return;
+      resetActivePulsoTransitionDsp(dsp, true);
+      for (const d of changed) {
+        const a = state.channels[d], b = previous.channels[d];
+        for (const band of ['low', 'mid', 'high'] as const) {
+          if (a.eq[band] !== b.eq[band]) dsp.setEq(d, band, a.eq[band]);
+          if (a.eqKill[band] !== b.eqKill[band]) dsp.setEqKill(d, band, a.eqKill[band]);
+        }
+        if (a.colorFilter !== b.colorFilter) dsp.setColorFilter(d, a.colorFilter);
+      }
+    });
+    const unsubDeck = useDeckStore.subscribe((state, previous) => {
+      const anim = crossfadeAnimRef.current;
+      const dsp = dspRef.current;
+      if (!anim?.active || !anim.pulsoStrategy || !dsp) return;
+      const changed = (['A', 'B'] as const).filter((d) => {
+        const a = state.decks[d].audioFx.echo, b = previous.decks[d].audioFx.echo;
+        return a.enabled !== b.enabled || a.wet !== b.wet || a.beatDiv !== b.beatDiv;
+      });
+      if (!changed.length) return;
+      resetActivePulsoTransitionDsp(dsp, true);
+      for (const d of changed) {
+        const deck = state.decks[d], echo = deck.audioFx.echo;
+        dsp.setDeckFx(d, 'echo', echo.enabled, echo.wet, deck.bpm, echo.beatDiv);
+      }
+    });
+    return () => { unsubMixer(); unsubDeck(); };
+  }, [resetActivePulsoTransitionDsp]);
+
+  const planDeckTransition = useCallback((fromDeck: DeckId, toDeck: DeckId) => {
+    const decks = useDeckStore.getState().decks;
+    const input = (deck: DeckId) => ({
+      title: decks[deck].track?.title,
+      channel: decks[deck].track?.channel,
+      artists: decks[deck].track?.artists,
+      bpm: decks[deck].bpm,
+      musicalKey: decks[deck].musicalKey
+    });
+    return planPulsoTransition(input(fromDeck), input(toDeck), {
+      transitionMode: usePulsoStore.getState().transitionMode
+    });
+  }, []);
 
   const cancelAutoCrossfade = useCallback(() => {
     if (crossfadeAnimRef.current?.active) {
@@ -856,27 +891,11 @@ export function App(): ReactElement {
       let pulsoStrategy: PulsoTransitionStrategy | null = null;
 
       if (usePulsoStore.getState().enabled) {
-        const fromSt = decksNow[fromDeck];
-        const toSt = decksNow[toDeck];
-        const plan = planPulsoTransition(
-          {
-            title: fromSt.track?.title,
-            channel: fromSt.track?.channel,
-            artists: fromSt.track?.artists,
-            bpm: fromSt.bpm,
-            musicalKey: fromSt.musicalKey
-          },
-          {
-            title: toSt.track?.title,
-            channel: toSt.track?.channel,
-            artists: toSt.track?.artists,
-            bpm: toSt.bpm,
-            musicalKey: toSt.musicalKey
-          }
-        );
+        const plan = planDeckTransition(fromDeck, toDeck);
         pulsoStrategy = plan.strategy;
         durMs = Math.max(250, plan.durationSec * 1000);
         usePulsoStore.getState().setLastTransitionLabel(plan.label);
+        usePulsoStore.getState().setOperatorNote(plan.operatorNote ?? null);
       }
 
       useMixerStore.getState().setAutoFadeState(true, toDeck);
@@ -891,10 +910,18 @@ export function App(): ReactElement {
         fadeType,
         pauseOutgoingOnComplete,
         pulsoStrategy,
-        pulsoEchoActive: false
+        pulsoEchoActive: false,
+        pulsoSnapshots: pulsoStrategy ? Object.fromEntries(([fromDeck, toDeck] as DeckId[]).map((d) => [d,
+          capturePulsoDeckSnapshot({
+            eq: useMixerStore.getState().channels[d].eq,
+            colorFilter: useMixerStore.getState().channels[d].colorFilter,
+            echo: decksNow[d].audioFx.echo,
+            bpm: decksNow[d].bpm
+          })
+        ])) : undefined
       };
     },
-    [cancelAutoCrossfade, setDeckPatch]
+    [cancelAutoCrossfade, setDeckPatch, planDeckTransition]
   );
 
   // Initialize displays, yt-dlp, updater, local library, taste profile, batch download progress, MIDI, WebGL & WebRTC
@@ -1166,10 +1193,11 @@ export function App(): ReactElement {
       decks[deck].setPlaybackRate(1 + st.pitchPercent / 100, st.keyLock);
 
       const savedCueIn = savedMeta?.cueInSec ?? null;
-      const trimState = createSilenceTrimState(savedCueIn);
+      const pulsoConfig = usePulsoStore.getState();
+      const trimState = createSilenceTrimState(savedCueIn, pulsoConfig.maxCueInSec);
       let startSec = 0;
       if (
-        usePulsoStore.getState().enabled &&
+        pulsoConfig.enabled && pulsoConfig.smartCueInEnabled &&
         savedCueIn &&
         savedCueIn > 0 &&
         !isSilenceTrimInhibited({
@@ -1177,10 +1205,13 @@ export function App(): ReactElement {
           channel: track.channel,
           isManualDeck: queueEngineRef.current.isManualDeck(deck),
           hotCues: cues,
+          eq: useMixerStore.getState().channels[deck].eq,
+          eqKill: useMixerStore.getState().channels[deck].eqKill,
+          colorFilter: useMixerStore.getState().channels[deck].colorFilter,
           mainCueSec: cueCtrls[deck].getMainCueSec()
         })
       ) {
-        const jumpSec = Math.min(18, savedCueIn);
+        const jumpSec = Math.min(pulsoConfig.maxCueInSec, savedCueIn);
         await decks[deck].seek(jumpSec);
         trimState.appliedSavedCue = true;
         trimState.cueInDone = true;
@@ -1267,17 +1298,9 @@ export function App(): ReactElement {
               dsp.setColorFilter(cAnim.fromDeck, curve.outFilter);
             } else if (cAnim.pulsoStrategy === 'echo-cut') {
               const wantEcho = curve.outEchoWet > 0;
-              if (wantEcho !== Boolean(cAnim.pulsoEchoActive)) {
-                cAnim.pulsoEchoActive = wantEcho;
-                dsp.setDeckFx(
-                  cAnim.fromDeck,
-                  'echo',
-                  wantEcho,
-                  curve.outEchoWet,
-                  stDecks[cAnim.fromDeck].bpm,
-                  '3/4'
-                );
-              }
+              cAnim.pulsoEchoActive = wantEcho;
+              dsp.setDeckFx(cAnim.fromDeck, 'echo', wantEcho, curve.outEchoWet,
+                stDecks[cAnim.fromDeck].bpm, '3/4');
             }
           }
         } else if (cAnim.fadeType === 'smart-crossfade') {
@@ -1654,6 +1677,11 @@ export function App(): ReactElement {
             queueEngineRef.current.nextIsRequest();
           const pulsoSt = usePulsoStore.getState();
           let forceOutro = false;
+          if (!pulsoSt.enabled || !pulsoSt.smartOutroEnabled) {
+            resetSmartOutro(pulsoTrimRef.current.A);
+            resetSmartOutro(pulsoTrimRef.current.B);
+            queueEngineRef.current.clearPendingOutro();
+          }
           if (
             shouldRunPulsoSilenceTrim({
               pulsoEnabled: pulsoSt.enabled,
@@ -1682,7 +1710,9 @@ export function App(): ReactElement {
             const cueInRes = stepSmartCueIn(trimSt, {
               timeSec: deckState.currentTimeSec,
               vu,
-              inhibited
+              inhibited,
+              enabled: pulsoSt.smartCueInEnabled,
+              maxCueInSec: pulsoSt.maxCueInSec
             });
             if (cueInRes.seekToSec !== null) {
               void syncs[activeDeck].seek(cueInRes.seekToSec);
@@ -1699,7 +1729,9 @@ export function App(): ReactElement {
               durationSec: deckState.durationSec,
               vu,
               nowMs: Date.now(),
-              inhibited
+              inhibited,
+              enabled: pulsoSt.smartOutroEnabled,
+              timeSec: deckState.currentTimeSec
             });
             forceOutro = outroRes.shouldExitEarly;
           }
@@ -1730,11 +1762,21 @@ export function App(): ReactElement {
                   sourceMode: lib.automixSourceMode,
                   onlyRequests: requestsOnly,
                   pulsoEnabled: pulsoSt.enabled,
-                  energyProfile: pulsoSt.energyProfile
+                  energyProfile: pulsoSt.energyProfile,
+                  tandaSize: pulsoSt.tandaSize,
+                  plannedTransitionSec: pulsoSt.enabled ? planDeckTransition(activeDeck, otherDeck).durationSec : undefined
                 },
                 {
+                  planTransitionSec: (from, to) => planDeckTransition(from, to).durationSec,
+                  onTransitionStarted: (from) => clearOutroPending(pulsoTrimRef.current[from]),
                   loadDeck: async (targetDeck, track) => {
-                    await loadTrackOntoDeck(targetDeck, track);
+                    if (usePulsoStore.getState().enabled) usePulsoStore.getState().setOperatorNote('Preparando siguiente');
+                    try {
+                      await loadTrackOntoDeck(targetDeck, track);
+                    } finally {
+                      const p = usePulsoStore.getState();
+                      if (p.operatorNote === 'Preparando siguiente') p.setOperatorNote(null);
+                    }
                     useLibraryStore.getState().setQueue(queueEngineRef.current.getQueue());
                   },
                   startTransition: async (_fromDeck, toDeck, durationSec, fadeType) => {
@@ -1901,7 +1943,7 @@ export function App(): ReactElement {
       decksSyncRef.current?.B.dispose();
       void dspRef.current?.dispose();
     };
-  }, [loadTrackOntoDeck, resetActivePulsoTransitionDsp, setDeckPatch, startUnifiedCrossfade]);
+  }, [loadTrackOntoDeck, resetActivePulsoTransitionDsp, setDeckPatch, startUnifiedCrossfade, planDeckTransition]);
 
   const handleLoadToDeck = async (deck: DeckId, track: YouTubeTrack) => {
     try {
@@ -2021,6 +2063,8 @@ export function App(): ReactElement {
     async (deck: DeckId, timeSec: number) => {
       const sync = decksSyncRef.current?.[deck];
       if (!sync) return;
+      resetSmartOutro(pulsoTrimRef.current[deck]);
+      queueEngineRef.current.clearPendingOutro();
       await sync.seek(timeSec);
       setDeckPatch(deck, { currentTimeSec: timeSec });
     },
@@ -2236,7 +2280,7 @@ export function App(): ReactElement {
     ) => {
       const { dsp } = await ensureAudioInitialized();
       if (fx === 'echo') {
-        resetActivePulsoTransitionDsp(dsp);
+        resetActivePulsoTransitionDsp(dsp, true);
       }
       const st = useDeckStore.getState().decks[d];
       const resolvedDiv = beatDiv ?? st.audioFx[fx].beatDiv;
@@ -3568,19 +3612,19 @@ export function App(): ReactElement {
           }}
           onEqChange={async (d, b: EqBand, db) => {
             const { dsp } = await ensureAudioInitialized();
-            resetActivePulsoTransitionDsp(dsp);
+            resetActivePulsoTransitionDsp(dsp, true);
             dsp.setEq(d, b, db);
             mixerStore.setEqValue(d, b, db);
           }}
           onEqKillToggle={async (d, b: EqBand, kill) => {
             const { dsp } = await ensureAudioInitialized();
-            resetActivePulsoTransitionDsp(dsp);
+            resetActivePulsoTransitionDsp(dsp, true);
             dsp.setEqKill(d, b, kill);
             mixerStore.setEqKill(d, b, kill);
           }}
           onColorFilterChange={async (d, a) => {
             const { dsp } = await ensureAudioInitialized();
-            resetActivePulsoTransitionDsp(dsp);
+            resetActivePulsoTransitionDsp(dsp, true);
             dsp.setColorFilter(d, a);
             mixerStore.setChannelPatch(d, { colorFilter: a });
           }}

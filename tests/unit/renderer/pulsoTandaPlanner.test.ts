@@ -13,6 +13,7 @@ import {
   targetEnergyFor
 } from '../../../src/renderer/dj/pulso/energyCurve';
 import {
+  buildTandaStatus,
   TANDA_MAX,
   TANDA_MIN,
   chooseNextGenreHint,
@@ -229,5 +230,32 @@ describe('Pulso energyCurve, tandaPlanner, ExternalHistoryInsight & 3.8 parity',
     );
 
     expect(loadDeck).toHaveBeenCalledWith('B', requestTrack);
+  });
+});
+
+
+describe('Pulso planning integration', () => {
+  it('draws short tandas without forcing a two-song minimum', () => {
+    expect(drawTandaTarget(() => 0, 'short')).toBe(1);
+    expect(drawTandaTarget(() => 0.999, 'short')).toBe(2);
+    expect(buildTandaStatus([], 1, 'auto', 20, null, 'short').targetInTanda).toBe(1);
+  });
+  it('starts a planned ten-second mix before a three-second trigger and applies size next tanda', async () => {
+    const engine = new QueueAndAutomixEngine();
+    engine.random = () => 0;
+    const next = yt(70, 'Provenza', 'Karol G');
+    engine.enqueue(next);
+    const context = { otherDeckVideoId: null, activeDeck: 'A' as const, activeVideoId: 'active', elapsedSec: 200, remainingSec: 10, isActivePlaying: true, isActiveEnded: false, activeTitle: 'Tusa', activeChannel: 'Karol G' };
+    const options: AutomixOptions = { enabled: true, pulsoEnabled: true, tandaSize: 'standard', preloadLeadSec: 30, crossfadeDurationSec: 3, outroTriggerSec: 3, autoRadioEnabled: false, fadeType: 'smart-crossfade' };
+    const startTransition = vi.fn(async () => {});
+    const onTransitionStarted = vi.fn();
+    await engine.tick(context, options, { loadDeck: vi.fn(async () => {}), startTransition, onTrackSkipped: vi.fn(), planTransitionSec: () => 10, onTransitionStarted });
+    expect(startTransition).toHaveBeenCalledWith('A', 'B', 10, 'smart-crossfade');
+    expect(onTransitionStarted).toHaveBeenCalledWith('A', 'B');
+    expect(engine.getPulsoStatus().tanda.targetInTanda).toBe(2);
+    await engine.tick({ ...context, activeVideoId: 'active2', remainingSec: 100 }, { ...options, tandaSize: 'short' }, { loadDeck: vi.fn(async () => {}), startTransition, onTrackSkipped: vi.fn() });
+    expect(engine.getPulsoStatus().tanda.targetInTanda).toBe(2);
+    await engine.tick({ ...context, activeVideoId: 'active3', activeTitle: 'Cali Pachanguero', activeChannel: 'Grupo Niche', remainingSec: 100 }, { ...options, tandaSize: 'short' }, { loadDeck: vi.fn(async () => {}), startTransition, onTrackSkipped: vi.fn() });
+    expect(engine.getPulsoStatus().tanda.targetInTanda).toBe(1);
   });
 });

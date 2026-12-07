@@ -10,6 +10,7 @@ import {
   buildTandaStatus,
   chooseNextGenreHint,
   drawTandaTarget,
+  type TandaSize,
   type TandaStatus
 } from './pulso/tandaPlanner';
 
@@ -62,6 +63,10 @@ export interface AutomixOptions {
   pulsoEnabled?: boolean;
   /** Energy curve profile when Pulso is enabled ('auto' by default). */
   energyProfile?: EnergyProfile;
+  /** Genre tanda length ('short' 1-2 or 'standard' 2-4) applied from the next tanda. */
+  tandaSize?: TandaSize;
+  /** Optional planned transition duration (sec) used to coordinate outro trigger timing. */
+  plannedTransitionSec?: number;
 }
 
 export interface AutomixTickContext {
@@ -109,6 +114,10 @@ export interface AutomixCallbacks {
   canPlayOffline?: (track: YouTubeTrack) => boolean;
   /** A backup song was queued (offline, a failure, or the queue ran out). */
   onFallbackQueued?: (track: YouTubeTrack, reason: FallbackReason) => void;
+  /** Optional dynamic transition duration planner (sec) so outro trigger coordinates with long mixes. */
+  planTransitionSec?: (fromDeck: DeckId, toDeck: DeckId, loadedTrack?: YouTubeTrack) => number | null | undefined;
+  /** Notifies caller as soon as a transition is confirmed so pending Smart Outro state can clear. */
+  onTransitionStarted?: (fromDeck: DeckId, toDeck: DeckId) => void;
 }
 
 export type FallbackReason = 'offline' | 'empty' | 'failed' | 'local-mode' | 'autopilot';
@@ -195,7 +204,17 @@ export class QueueAndAutomixEngine {
   private insightsAtMs = -Infinity;
   private pulsoActive = false;
   private energyProfile: EnergyProfile = 'auto';
+  private activeTandaSize: TandaSize = 'standard';
   private nextGenreHint: Genre | null = null;
+  private pendingOutro = false;
+
+  hasPendingOutro(): boolean {
+    return this.pendingOutro;
+  }
+
+  clearPendingOutro(): void {
+    this.pendingOutro = false;
+  }
 
   getPulsoStatus(nowMs = Date.now()): {
     enabled: boolean;
@@ -210,7 +229,8 @@ export class QueueAndAutomixEngine {
         this.runTarget,
         this.energyProfile,
         new Date(nowMs).getHours(),
-        this.nextGenreHint
+        this.nextGenreHint,
+        this.activeTandaSize
       )
     };
   }
@@ -563,6 +583,7 @@ export class QueueAndAutomixEngine {
     context: AutomixTickContext,
     pulsoEnabled: boolean,
     energyProfile: EnergyProfile,
+    tandaSize: TandaSize,
     nowMs: number
   ): void {
     const id = context.activeVideoId;
@@ -574,7 +595,10 @@ export class QueueAndAutomixEngine {
       { videoId: id, title: context.activeTitle, channel: context.activeChannel ?? '', genre }
     ].slice(-MAX_ON_AIR);
     if (pulsoEnabled) {
-      if (genre !== before) this.runTarget = drawTandaTarget(this.random);
+      if (genre !== before) {
+        this.runTarget = drawTandaTarget(this.random, tandaSize);
+        this.activeTandaSize = tandaSize;
+      }
       this.nextGenreHint = chooseNextGenreHint(
         genre,
         energyProfile,
@@ -794,14 +818,24 @@ export class QueueAndAutomixEngine {
 
     const pulsoEnabled = Boolean(options.pulsoEnabled);
     const energyProfile: EnergyProfile = options.energyProfile ?? 'auto';
+    const tandaSize: TandaSize = options.tandaSize ?? 'standard';
     if (pulsoEnabled && !this.pulsoActive) {
-      this.runTarget = drawTandaTarget(this.random);
+      this.runTarget = drawTandaTarget(this.random, tandaSize);
+      this.activeTandaSize = tandaSize;
     } else if (!pulsoEnabled && this.pulsoActive) {
       this.runTarget = 4 + Math.floor(this.random() * 3);
+      this.activeTandaSize = 'standard';
       this.nextGenreHint = null;
+      this.pendingOutro = false;
     }
     this.pulsoActive = pulsoEnabled;
     this.energyProfile = energyProfile;
+    if (pulsoEnabled) {
+      if (context.forceOutro === true) this.pendingOutro = true;
+      else if (context.forceOutro === false) this.pendingOutro = false;
+    } else {
+      this.pendingOutro = false;
+    }
 
     const { activeDeck, remainingSec } = context;
     const inactiveDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
@@ -811,7 +845,7 @@ export class QueueAndAutomixEngine {
       if (context.activeVideoId) {
         this.playedVideoIds.add(context.activeVideoId);
       }
-      this.noteOnAir(context, pulsoEnabled, energyProfile, nowMs);
+      this.noteOnAir(context, pulsoEnabled, energyProfile, tandaSize, nowMs);
       // The deck on air can never be "the next one": forget stale claims on it, and any queue
       // item that was sitting there is now playing (the DJ may have mixed into it by hand).
       if (this.lastActiveDeck !== activeDeck) {
@@ -826,12 +860,17 @@ export class QueueAndAutomixEngine {
       }
       this.pruneStale(context.activeVideoId);
 
+      const staticPlannedSec =
+        typeof options.plannedTransitionSec === 'number' && Number.isFinite(options.plannedTransitionSec) && options.plannedTransitionSec > 0
+          ? options.plannedTransitionSec
+          : 0;
       const mode = options.preloadMode ?? 'immediate';
-      const leadSec =
+      const baseLeadSec =
         mode === '90s' ? 90 : mode === '60s' ? 60 : mode === '30s' ? 30 : options.preloadLeadSec;
+      const leadSec = Math.max(baseLeadSec, staticPlannedSec > 0 ? staticPlannedSec + 5 : 0);
       const shouldPreloadNow =
         context.isActiveEnded ||
-        Boolean(pulsoEnabled && context.forceOutro) ||
+        Boolean(pulsoEnabled && (context.forceOutro || this.pendingOutro)) ||
         remainingSec <= leadSec ||
         (mode === 'immediate' && (context.elapsedSec ?? 0) >= 4);
 
@@ -858,7 +897,7 @@ export class QueueAndAutomixEngine {
           // Never let the music stop: offline with only YouTube songs waiting, or nothing left
           // as the song ends -> a similar song from the library (or the cache) plays next.
           const songEnding =
-            context.isActiveEnded || remainingSec <= options.outroTriggerSec + 20;
+            context.isActiveEnded || remainingSec <= Math.max(options.outroTriggerSec, staticPlannedSec) + 20;
           const waitingOnInternet = offline && this.queue.some((q) => q.status === 'pending');
           if (!nextPending && !options.onlyRequests && (waitingOnInternet || songEnding)) {
             nextPending =
@@ -902,16 +941,27 @@ export class QueueAndAutomixEngine {
         }
       }
 
-      // 2. Trigger crossfade transition when within outroTriggerSec, track ended, or Pulso Smart Outro
+      // 2. Trigger crossfade transition when within effectiveOutroTriggerSec, track ended, or Pulso Smart Outro
       const loadedQueueId = this.preloadedForDeck[inactiveDeck];
+      const loadedItem = loadedQueueId ? this.queue.find((q) => q.queueId === loadedQueueId) : undefined;
+      let plannedSec = staticPlannedSec;
+      if (pulsoEnabled && loadedQueueId && callbacks.planTransitionSec) {
+        const dynamicPlanned = callbacks.planTransitionSec(activeDeck, inactiveDeck, loadedItem?.track);
+        if (typeof dynamicPlanned === 'number' && Number.isFinite(dynamicPlanned) && dynamicPlanned > 0) {
+          plannedSec = Math.max(plannedSec, dynamicPlanned);
+        }
+      }
+      const effectiveOutroTriggerSec = Math.max(options.outroTriggerSec, plannedSec);
+      const transitionDurationSec =
+        pulsoEnabled && plannedSec > 0 ? plannedSec : options.crossfadeDurationSec;
+
       if (
         loadedQueueId &&
-        (remainingSec <= options.outroTriggerSec ||
+        (remainingSec <= effectiveOutroTriggerSec ||
           context.isActiveEnded ||
-          Boolean(pulsoEnabled && context.forceOutro)) &&
+          Boolean(pulsoEnabled && (context.forceOutro || this.pendingOutro))) &&
         !this.transitionedForDeck[activeDeck]
       ) {
-        const loadedItem = this.queue.find((q) => q.queueId === loadedQueueId);
         if (loadedItem) {
           this.recordPlayed(loadedItem.track.videoId, loadedItem.track.title);
         }
@@ -919,8 +969,8 @@ export class QueueAndAutomixEngine {
         let started = true;
         try {
           await withTimeout(
-            callbacks.startTransition(activeDeck, inactiveDeck, options.crossfadeDurationSec, options.fadeType),
-            options.crossfadeDurationSec * 1000 + 15_000,
+            callbacks.startTransition(activeDeck, inactiveDeck, transitionDurationSec, options.fadeType),
+            transitionDurationSec * 1000 + 15_000,
             'Transición'
           );
         } catch {
@@ -931,6 +981,8 @@ export class QueueAndAutomixEngine {
           this.transitionedForDeck[activeDeck] = false;
           return;
         }
+        this.clearPendingOutro();
+        callbacks.onTransitionStarted?.(activeDeck, inactiveDeck);
         this.queue = this.queue.filter((q) => q.queueId !== loadedQueueId);
         delete this.preloadedForDeck[inactiveDeck];
         this.transitionedForDeck[inactiveDeck] = false;

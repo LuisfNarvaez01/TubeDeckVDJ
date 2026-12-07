@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   evaluatePulsoTransitionCurve,
   resetPulsoDeckDsp,
+  hasPulsoManualMixerEdit,
+  capturePulsoDeckSnapshot,
+  restorePulsoDeckSnapshot,
+  releasePulsoControlForManualEdit,
   type PulsoDspTarget
 } from '../../../src/renderer/dj/pulso/transitionCurves';
 import { planPulsoTransition } from '../../../src/renderer/dj/pulso/transitionPlanner';
@@ -84,8 +88,8 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
     expect(echoBeforeCut.crossfader).toBe(0);
 
     const echoAfterCut = evaluatePulsoTransitionCurve('echo-cut', 0.65);
-    expect(echoAfterCut.outEchoWet).toBe(0);
-    expect(echoAfterCut.crossfader).toBe(1);
+    expect(echoAfterCut.outEchoWet).toBeGreaterThan(0);
+    expect(echoAfterCut.crossfader).toBeLessThan(1);
   });
 
   it('resetPulsoDeckDsp restores EQ Low, Color Filter and Echo without DOM', () => {
@@ -99,4 +103,50 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
     expect(dsp.setColorFilter).toHaveBeenCalledWith('A', 0);
     expect(dsp.setDeckFx).toHaveBeenCalledWith('A', 'echo', false, 0);
   });
+});
+
+
+describe('Pulso transition safeguards', () => {
+  const outgoing = { title: 'Tusa', channel: 'Karol G', bpm: 70 };
+  const incoming = { title: 'Provenza', channel: 'Karol G', bpm: 140 };
+  it('matches half/double BPM and obeys smooth preference and low confidence', () => {
+    expect(planPulsoTransition(outgoing, incoming).strategy).toBe('eq-swap');
+    expect(planPulsoTransition(outgoing, incoming, { transitionMode: 'smooth' }).strategy).toBe('smooth-fade');
+    expect(planPulsoTransition({ ...outgoing, bpmConfidence: 0.1 }, incoming).operatorNote).toBe('Fundido sin BPM');
+    expect(planPulsoTransition({ ...outgoing, bpm: null }, incoming).strategy).toBe('smooth-fade');
+    expect(planPulsoTransition({ ...outgoing, bpmConfidence: null }, incoming).strategy).toBe('smooth-fade');
+    expect(planPulsoTransition({ ...outgoing, bpmConfidence: NaN }, incoming).strategy).toBe('smooth-fade');
+  });
+  it('restores non-neutral operator settings and releases manual ownership', () => {
+    const dsp = { setEq: vi.fn(), setColorFilter: vi.fn(), setDeckFx: vi.fn() };
+    const snapshot = capturePulsoDeckSnapshot({ eq: { low: 3, mid: -2, high: 1 }, colorFilter: -0.3, echo: { enabled: true, wet: 0.2, beatDiv: '1/2' }, bpm: 95 });
+    restorePulsoDeckSnapshot(dsp, 'A', snapshot);
+    expect(dsp.setEq).toHaveBeenCalledWith('A', 'low', 3);
+    expect(dsp.setColorFilter).toHaveBeenCalledWith('A', -0.3);
+    expect(dsp.setDeckFx).toHaveBeenCalledWith('A', 'echo', true, 0.2, 95, '1/2');
+    dsp.setEq.mockClear();
+    releasePulsoControlForManualEdit(dsp, { fromDeck: 'A', toDeck: 'B', touchedDeck: 'A', touchedControl: 'eq', strategy: 'eq-swap', snapshots: { A: snapshot, B: snapshot } });
+    expect(dsp.setEq).not.toHaveBeenCalledWith('A', 'low', expect.anything());
+    expect(dsp.setEq).toHaveBeenCalledWith('B', 'low', 3);
+  });
+  it('leaves an audible outgoing echo tail before the final cut', () => {
+    const early = evaluatePulsoTransitionCurve('echo-cut', 0.65);
+    const late = evaluatePulsoTransitionCurve('echo-cut', 0.85);
+    expect(early.crossfader).toBeLessThan(1);
+    expect(late.crossfader).toBeLessThan(1);
+    expect(late.outEchoWet).toBeGreaterThan(0);
+    expect(late.outEchoWet).toBeLessThan(early.outEchoWet);
+    expect(evaluatePulsoTransitionCurve('echo-cut', 1).outEchoWet).toBe(0);
+  });
+});
+
+
+it('detects manual store edits from any input without treating unrelated state as ownership changes', () => {
+  const before = { eq: { low: 0, mid: 0, high: 0 }, eqKill: { low: false, mid: false, high: false }, colorFilter: 0 };
+  expect(hasPulsoManualMixerEdit(before, { ...before, eq: { ...before.eq } })).toBe(false);
+  for (const band of ['low', 'mid', 'high'] as const) {
+    expect(hasPulsoManualMixerEdit(before, { ...before, eq: { ...before.eq, [band]: 3 } })).toBe(true);
+    expect(hasPulsoManualMixerEdit(before, { ...before, eqKill: { ...before.eqKill, [band]: true } })).toBe(true);
+  }
+  expect(hasPulsoManualMixerEdit(before, { ...before, colorFilter: 0.4 })).toBe(true);
 });

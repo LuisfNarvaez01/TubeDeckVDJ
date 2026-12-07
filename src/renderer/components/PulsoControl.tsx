@@ -32,6 +32,7 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
   const enabled = usePulsoStore((s) => s.enabled);
   const energyProfile = usePulsoStore((s) => s.energyProfile);
   const tandaStatus = usePulsoStore((s) => s.tandaStatus);
+  const operatorNote = usePulsoStore((s) => s.operatorNote);
   const lastTransitionLabel = usePulsoStore((s) => s.lastTransitionLabel);
   const setEnabled = usePulsoStore((s) => s.setEnabled);
   const setEnergyProfile = usePulsoStore((s) => s.setEnergyProfile);
@@ -133,7 +134,7 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
             ) : (
               ' · Escuchando mezcla'
             )}
-            {lastTransitionLabel ? ` · Mezcla ${lastTransitionLabel}` : ''}
+            {operatorNote ? ` · ${operatorNote}` : lastTransitionLabel ? ` · Mezcla ${lastTransitionLabel}` : ''}
           </span>
         </div>
       )}

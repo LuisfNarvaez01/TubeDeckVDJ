@@ -1,3 +1,4 @@
+import { clearOutroPending, resetSmartOutro } from '../../../src/renderer/dj/pulso/silenceTrim';
 import { describe, expect, it } from 'vitest';
 import {
   SMART_CUE_IN_MAX_SEC,
@@ -182,5 +183,41 @@ describe('Pulso silenceTrim (Smart Cue In & Smart Outro)', () => {
         hasDsp: true
       })
     ).toBe(false);
+  });
+});
+
+
+describe('Pulso silence safeguards', () => {
+  const tick = (state: ReturnType<typeof createSilenceTrimState>, sec: number, now: number, enabled = true) => stepSmartOutro(state, { remainingSec: 200 - sec, elapsedSec: sec, timeSec: sec, durationSec: 200, vu: 0.01, nowMs: now, inhibited: false, enabled });
+  it('keeps outro pending while engine is busy until transition acknowledgment', () => {
+    const state = createSilenceTrimState();
+    tick(state, 170, 0);
+    expect(tick(state, 173, 3000).shouldExitEarly).toBe(true);
+    expect(tick(state, 174, 4000).shouldExitEarly).toBe(true);
+    clearOutroPending(state);
+    expect(tick(state, 175, 5000).shouldExitEarly).toBe(false);
+  });
+  it('ignores buffering and resets on seek and disabling', () => {
+    const state = createSilenceTrimState();
+    tick(state, 170, 0);
+    expect(tick(state, 170, 3000).shouldExitEarly).toBe(false);
+    tick(state, 171, 4000);
+    expect(tick(state, 174, 7000).shouldExitEarly).toBe(true);
+    expect(tick(state, 185, 7100).shouldExitEarly).toBe(false);
+    expect(state.outroPending).toBe(false);
+    tick(state, 186, 8100);
+    expect(tick(state, 189, 11100).shouldExitEarly).toBe(true);
+    tick(state, 189, 11200, false);
+    expect(state.outroPending).toBe(false);
+    resetSmartOutro(state);
+    expect(state.outroTriggered).toBe(false);
+  });
+  it.each([8, 12, 18])('caps cached and live cue-in at %i seconds and obeys disabled', (maxCueInSec) => {
+    const state = createSilenceTrimState(18);
+    expect(stepSmartCueIn(state, { timeSec: 0, vu: 0, inhibited: false, enabled: false, maxCueInSec }).seekToSec).toBeNull();
+    expect(stepSmartCueIn(state, { timeSec: 0, vu: 0, inhibited: false, enabled: true, maxCueInSec }).seekToSec).toBe(maxCueInSec);
+    const live = createSilenceTrimState();
+    stepSmartCueIn(live, { timeSec: 0, vu: 0, inhibited: false, maxCueInSec });
+    expect(stepSmartCueIn(live, { timeSec: maxCueInSec, vu: 0, inhibited: false, maxCueInSec }).persistCueInSec).toBe(maxCueInSec);
   });
 });
