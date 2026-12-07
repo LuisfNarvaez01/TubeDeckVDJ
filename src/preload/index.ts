@@ -183,6 +183,8 @@ export interface TubeDeckAPI {
   sendRequestAlert: (alert: { kind: 'load_failed' | 'skipped' | 'info'; text: string }) => Promise<Result<void>>;
   /** Venue logo for the Screen 2 QR card (file picker). */
   pickVenueLogo: () => Promise<Result<SongRequestsSnapshot>>;
+  /** Opens a validated Google review link in the default browser. */
+  openGoogleReviewUrl: (url: string) => Promise<Result<void>>;
   /** Links Lantify Música with the signed-in Lantify account (no code). */
   linkCloudRequestsWithAccount: () => Promise<Result<SongRequestsSnapshot>>;
   /** Lantify account (Proyecta opens with it). */
@@ -328,6 +330,7 @@ const api: TubeDeckAPI = {
   setDjPresent: (present) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_DJ_PRESENT, present),
   sendRequestAlert: (alert) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_ALERT, alert),
   pickVenueLogo: () => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_PICK_LOGO),
+  openGoogleReviewUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_OPEN_REVIEW_URL, url),
   linkCloudRequestsWithAccount: () => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_REQUESTS_LINK_ACCOUNT),
   accountStatus: () => ipcRenderer.invoke(IPC_CHANNELS.ACCOUNT_STATUS),
   onAccountEvent: (cb) => subscribeChannel(IPC_CHANNELS.ACCOUNT_EVENT, cb),

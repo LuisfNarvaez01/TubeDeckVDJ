@@ -1,3 +1,5 @@
+import type { GoogleReviewConfig } from './googleReview';
+
 export type Result<T> =
   | { success: true; data: T }
   | { success: false; error: string };
@@ -382,6 +384,8 @@ export interface GuestPageSettings {
   qrOnScreen: boolean;
   /** Venue logo on the Screen 2 QR card (PNG/JPEG/WebP data URL, max ~400 KB); empty = the name. */
   logoDataUrl: string;
+  /** Optional Google Review popup settings for guests. */
+  googleReview?: GoogleReviewConfig;
 }
 
 /** Proyecta opens with the business's Lantify account (v3.5). */
@@ -438,6 +442,8 @@ export interface CloudRequestStatus {
   qrSvgDataUrl: string | null;
   qrPngDataUrl: string | null;
   error: string | null;
+  /** Optional Google Review config pushed by Lantify POS through the relay. */
+  googleReview?: GoogleReviewConfig | null;
 }
 
 export interface ChatMessage {

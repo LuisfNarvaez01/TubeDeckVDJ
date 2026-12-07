@@ -7,6 +7,12 @@
 import crypto from 'crypto';
 import { z } from 'zod';
 import type { GuestTrack, SongRequestOrigin, YouTubeTrack } from '../../shared/types';
+import {
+  parseGoogleReviewUrl,
+  resolveEffectiveGoogleReview,
+  sanitizeGoogleReviewMessage,
+  type GoogleReviewConfig
+} from '../../shared/googleReview';
 import { passesSongFilter } from './RecommendationEngine';
 import type { PromoService } from './PromoService';
 import type { KaraokeService } from './karaoke/KaraokeService';
@@ -48,6 +54,7 @@ export interface GuestGatewayDeps {
   getTasteSnapshot: () => Pick<TasteSnapshot, 'dislikedVideoIds' | 'blockedNames'>;
   promos?: PromoService;
   karaoke?: KaraokeService;
+  ecosystemGoogleReview?: () => GoogleReviewConfig | null;
   now?: () => number;
 }
 
@@ -75,13 +82,27 @@ export class GuestGateway {
     const np = this.deps.hub.getNowPlaying();
     const next = this.deps.hub.getUpNext();
     const page = this.deps.hub.getPageSettings();
+    const effectiveReview = resolveEffectiveGoogleReview(
+      this.deps.ecosystemGoogleReview?.() ?? null,
+      page.googleReview ?? null
+    );
+    const validReviewUrl = effectiveReview?.enabled ? parseGoogleReviewUrl(effectiveReview.url) : null;
+    const googleReview = validReviewUrl
+      ? {
+          url: validReviewUrl,
+          venueName: page.venueName,
+          message: sanitizeGoogleReviewMessage(effectiveReview?.message),
+          source: effectiveReview?.source ?? 'local'
+        }
+      : null;
     return {
       venueName: page.venueName,
       accepting: this.deps.hub.getMode() !== 'off',
       nowPlaying: np ? { title: np.title, artist: np.artist } : null,
       upNext: next ? { title: next.title, artist: next.artist } : null,
       promo: this.deps.promos?.active(origin) ?? null,
-      karaoke: this.deps.karaoke?.info() ?? null
+      karaoke: this.deps.karaoke?.info() ?? null,
+      googleReview
     };
   }
 

@@ -135,6 +135,22 @@ export const GUEST_HTML = `<!doctype html>
     <button id="promo-ok" class="ghost promo-ok" type="button">Entendido</button>
   </div>
 </div>
+<div id="grev" class="grev" hidden role="dialog" aria-modal="true" aria-labelledby="grev-title">
+  <div class="grev-card">
+    <button id="grev-close" class="promo-close" type="button" aria-label="Cerrar">&times;</button>
+    <div class="grev-badge" aria-hidden="true">
+      <svg viewBox="0 0 24 24" class="grev-star"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87L18.18 21 12 17.77 5.82 21 7 14.14l-5-4.87 7.1-1.01z"/></svg>
+    </div>
+    <p id="grev-venue" class="grev-venue" hidden></p>
+    <p id="grev-title" class="grev-title">¿Nos dejas tu opinión?</p>
+    <p id="grev-msg" class="grev-msg"></p>
+    <a id="grev-go" class="primary grev-go" target="_blank" rel="noopener noreferrer">Calificar en Google</a>
+    <div class="grev-actions">
+      <button id="grev-done" class="ghost" type="button">Ya califiqué</button>
+      <button id="grev-later" class="ghost" type="button">Ahora no</button>
+    </div>
+  </div>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>`;
@@ -268,11 +284,22 @@ button:focus-visible,.result:focus-visible{outline:2px solid color-mix(in srgb,v
 .promo-ok{margin:16px 22px 22px}
 .promo-img:not([hidden])~.promo-ok{margin-top:14px}
 @media (prefers-reduced-motion:no-preference){
-  .promo:not([hidden]){animation:promo-fade .2s ease-out}
-  .promo:not([hidden]) .promo-card{animation:promo-pop .32s cubic-bezier(.16,1,.3,1)}
+  .promo:not([hidden]),.grev:not([hidden]){animation:promo-fade .2s ease-out}
+  .promo:not([hidden]) .promo-card,.grev:not([hidden]) .grev-card{animation:promo-pop .32s cubic-bezier(.16,1,.3,1)}
   @keyframes promo-fade{from{opacity:0}to{opacity:1}}
   @keyframes promo-pop{from{transform:translateY(18px) scale(.96);opacity:0}to{transform:none;opacity:1}}
 }
+.grev{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));background:rgba(3,3,6,.76);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.grev-card{position:relative;width:100%;max-width:390px;max-height:100%;overflow:auto;display:flex;flex-direction:column;align-items:center;text-align:center;border-radius:22px;background:var(--surface);border:1px solid var(--line);padding:30px 22px 22px;box-shadow:0 30px 80px -20px rgba(0,0,0,.85)}
+.grev-card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+.grev-badge{width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--accent) 16%,var(--raised));border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);margin-bottom:14px}
+.grev-star{width:26px;height:26px;fill:var(--accent)}
+.grev-venue{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grev-title{font-size:22px;line-height:1.2;font-weight:800;letter-spacing:-.02em}
+.grev-msg{margin-top:8px;font-size:15px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+.grev-go{display:flex;align-items:center;justify-content:center;width:100%;margin-top:18px;text-decoration:none;padding:0 16px}
+.grev-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;margin-top:10px}
+.grev-actions .ghost{min-height:44px;font-size:14px;padding:0 10px}
 `;
 
 export const GUEST_JS = `(function () {
@@ -358,10 +385,11 @@ export const GUEST_JS = `(function () {
   });
 
   // ---- venue info and now playing
-  var closedMsg = '';
+  var closedMsg = '', latestInfo = null;
   function loadInfo() {
     api('info').then(function (info) {
       closedMsg = '';
+      latestInfo = info;
       $('venue').textContent = info.venueName || 'Pide tu canción';
       document.title = (info.venueName ? info.venueName + ' · ' : '') + 'Pide tu canción';
       var dj = $('dj-state');
@@ -377,6 +405,7 @@ export const GUEST_JS = `(function () {
       if (info.theme) applyTheme(info.theme);
       show($('closed'), false);
       setTimeout(function () { maybePromo(info.promo); }, 700);
+      maybePendingGrev();
     }).catch(function (err) {
       if (err.status === 403 || err.status === 404) {
         closedMsg = err.message; $('closed').textContent = err.message;
@@ -508,6 +537,10 @@ export const GUEST_JS = `(function () {
       tx.appendChild(text('span', 'chip', singerLabel(r) || chipText(r)));
       if (r.state === 'rejected' && r.reason) tx.appendChild(text('p', 'm-reason', r.reason));
       li.appendChild(tx); list.appendChild(li);
+      if ((r.state === 'queued' || r.state === 'playing') && !grevSeen[r.id]) {
+        grevSeen[r.id] = true;
+        onTrackAccepted();
+      }
     });
   }
   function refreshMine() {
@@ -540,9 +573,14 @@ export const GUEST_JS = `(function () {
     show(promoEl, false);
     if (promoFrom && promoFrom.focus) { try { promoFrom.focus(); } catch (e) {} }
     promoFrom = null;
+    if (grevWaitingPromo) {
+      grevWaitingPromo = false;
+      if (grevTimer) clearTimeout(grevTimer);
+      grevTimer = setTimeout(tryOpenGrev, 300);
+    }
   }
   function maybePromo(p) {
-    if (!p || typeof p !== 'object' || !promoEl.hidden) return;
+    if (!p || typeof p !== 'object' || !promoEl.hidden || !grevEl.hidden) return;
     if (p.kind === 'flyer') {
       if (typeof p.id !== 'string' || !/^[a-z0-9]{6,24}$/.test(p.id)) return;
       var fk = 'proyecta.promo.' + p.id;
@@ -583,6 +621,75 @@ export const GUEST_JS = `(function () {
     if (e.key === 'Escape') { e.preventDefault(); closePromo(); return; }
     if (e.key === 'Tab') {
       var items = [$('promo-close'), $('promo-ok')];
+      var i = items.indexOf(document.activeElement);
+      e.preventDefault();
+      items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
+    }
+  });
+  // ---- Google review popup: shown 1.5s after a request becomes queued/playing, with 30d/180d cooldown
+  var grevEl = $('grev'), grevFrom = null, grevTimer = null, grevAccepted = false, grevWaitingPromo = false, grevShown = false, grevSeen = {};
+  var GREV_DAY_MS = 86400000;
+  var GREV_GOOGLE_DOMAIN = /^(?:[a-z0-9-]+\.)?google\.(?:com|net|org|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/;
+  function validGrevUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    var s = raw.trim();
+    if (!s || s.length > 500) return null;
+    try {
+      var u = new URL(s);
+      if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+      var h = u.hostname.toLowerCase();
+      if (h === 'g.page' || h === 'search.google.com' || h === 'maps.app.goo.gl') return u.toString();
+      if (!GREV_GOOGLE_DOMAIN.test(h)) return null;
+      if (u.pathname.indexOf('/maps') === 0 || u.pathname.indexOf('/search') === 0 || (h.indexOf('maps.google.') === 0 && u.pathname === '/')) return u.toString();
+      return null;
+    } catch (e) { return null; }
+  }
+  function onTrackAccepted() {
+    if (grevShown || grevAccepted) return;
+    grevAccepted = true;
+    if (grevTimer) clearTimeout(grevTimer);
+    grevTimer = setTimeout(tryOpenGrev, 1500);
+  }
+  function maybePendingGrev() {
+    if (grevAccepted && !grevShown && !grevTimer && grevEl.hidden) tryOpenGrev();
+  }
+  function tryOpenGrev() {
+    grevTimer = null;
+    if (grevShown || !grevEl.hidden) return;
+    var until = store.get('grevUntil', 0);
+    if (typeof until === 'number' && until > Date.now()) return;
+    if (!latestInfo) return;
+    var gr = latestInfo.googleReview;
+    if (!gr || typeof gr !== 'object') return;
+    var safeUrl = validGrevUrl(gr.url);
+    if (!safeUrl) return;
+    if (!promoEl.hidden) { grevWaitingPromo = true; return; }
+    grevShown = true; grevWaitingPromo = false;
+    var vname = (typeof gr.venueName === 'string' && gr.venueName) || (typeof latestInfo.venueName === 'string' ? latestInfo.venueName : '');
+    var vEl = $('grev-venue'); vEl.textContent = vname; show(vEl, Boolean(vname));
+    $('grev-msg').textContent = (typeof gr.message === 'string' && gr.message) || '\\u00bfLa est\\u00e1s pasando bien? D\\u00e9janos 5 estrellas en Google.';
+    $('grev-go').setAttribute('href', safeUrl);
+    grevFrom = document.activeElement;
+    show(grevEl, true);
+    $('grev-go').focus();
+  }
+  function closeGrev(days) {
+    if (days) store.set('grevUntil', Date.now() + days * GREV_DAY_MS);
+    if (grevEl.hidden) return;
+    show(grevEl, false);
+    if (grevFrom && grevFrom.focus) { try { grevFrom.focus(); } catch (e) {} }
+    grevFrom = null;
+  }
+  $('grev-go').addEventListener('click', function () { closeGrev(180); });
+  $('grev-done').addEventListener('click', function () { closeGrev(180); });
+  $('grev-later').addEventListener('click', function () { closeGrev(30); });
+  $('grev-close').addEventListener('click', function () { closeGrev(30); });
+  grevEl.addEventListener('click', function (e) { if (e.target === grevEl) closeGrev(30); });
+  document.addEventListener('keydown', function (e) {
+    if (grevEl.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeGrev(30); return; }
+    if (e.key === 'Tab') {
+      var items = [$('grev-close'), $('grev-go'), $('grev-done'), $('grev-later')];
       var i = items.indexOf(document.activeElement);
       e.preventDefault();
       items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length].focus();
