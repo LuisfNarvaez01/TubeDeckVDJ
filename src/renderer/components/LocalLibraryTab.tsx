@@ -22,7 +22,8 @@ import {
   X,
   Headphones,
   Loader2,
-  ChevronRight
+  ChevronRight,
+  Play
 } from 'lucide-react';
 import type { DeckId, LocalDirListing, LocalPlace, YouTubeTrack } from '../../shared/types';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -37,6 +38,8 @@ interface LocalLibraryTabProps {
   onAddToQueue: (tracks: YouTubeTrack[]) => void;
   onPlayNextInQueue: (track: YouTubeTrack) => void;
   onCuePreview?: (track: YouTubeTrack) => void;
+  simpleMode?: boolean;
+  onPlayNow?: (track: YouTubeTrack) => void;
 }
 
 const LAST_DIR_KEY = 'tubedeck.localLastDir';
@@ -91,7 +94,9 @@ export function LocalLibraryTab({
   onLoadToDeck,
   onAddToQueue,
   onPlayNextInQueue,
-  onCuePreview
+  onCuePreview,
+  simpleMode = false,
+  onPlayNow
 }: LocalLibraryTabProps): ReactElement {
   const savedFolders = useLibraryStore((s) => s.localFolders);
   const libraryTracks = useLibraryStore((s) => s.localTracks);
@@ -479,7 +484,7 @@ export function LocalLibraryTab({
                 <div
                   key={track.localFilePath ?? track.videoId}
                   {...trackDragProps(track)}
-                  title="Arrastra a un deck o a la cola"
+                  title={simpleMode ? 'Arrastra a la cola' : 'Arrastra a un deck o a la cola'}
                   className="group flex items-center justify-between gap-3 px-3 py-1.5 hover:bg-raised/70 cursor-grab active:cursor-grabbing [content-visibility:auto] [contain-intrinsic-size:auto_44px]"
                 >
                   <div className="flex min-w-0 items-center gap-3">
@@ -508,6 +513,27 @@ export function LocalLibraryTab({
                     </div>
                   </div>
 
+                  {simpleMode ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => (onPlayNow ? onPlayNow(track) : onLoadToDeck('A', track))}
+                        aria-label={`Poner ahora: ${track.title}`}
+                        className="inline-flex items-center gap-1 rounded-md bg-live px-2.5 py-1 text-xs font-bold text-ground transition-opacity duration-150 hover:opacity-90 cursor-pointer"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        Poner ahora
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddToQueue([track])}
+                        aria-label={`A la cola: ${track.title}`}
+                        className="rounded-md border border-white/[0.08] bg-raised px-2.5 py-1 text-xs font-semibold text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
+                      >
+                        + A la cola
+                      </button>
+                    </div>
+                  ) : (
                   <div className="flex shrink-0 items-center gap-1 opacity-80 transition-opacity duration-150 group-hover:opacity-100">
                     {onCuePreview ? (
                       <button
@@ -561,6 +587,7 @@ export function LocalLibraryTab({
                       B
                     </button>
                   </div>
+                  )}
                 </div>
               );
             })}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import {
   ArrowUp,
   ArrowDown,
@@ -44,6 +44,8 @@ interface QueueTabProps {
   onOpenTasteSetup: () => void;
   /** The column's tab bar already says "Siguiente". */
   hideTitle?: boolean;
+  simpleMode?: boolean;
+  pulsoSlot?: ReactNode;
 }
 
 const selectClass =
@@ -69,7 +71,9 @@ export function QueueTab({
   onFetchSuggestionsNow,
   onTrackFeedback,
   onOpenTasteSetup,
-  hideTitle = false
+  hideTitle = false,
+  simpleMode = false,
+  pulsoSlot
 }: QueueTabProps): ReactElement {
   const queue = useLibraryStore((s) => s.queue);
   const automixEnabled = useLibraryStore((s) => s.automixEnabled);
@@ -127,55 +131,60 @@ export function QueueTab({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onToggleAutomix(!automixEnabled)}
-            aria-pressed={automixEnabled}
-            title="Automix: mezcla sola la siguiente canción de la cola"
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
-              automixEnabled
-                ? 'border-live/50 bg-live/12 text-live'
-                : 'border-white/[0.06] bg-raised text-muted hover:text-ink'
-            }`}
-          >
-            <Sparkles className="h-3 w-3" />
-            Automix
-          </button>
-          <button
-            type="button"
-            onClick={() => onToggleAutoRadio(!autoRadioEnabled)}
-            aria-pressed={autoRadioEnabled}
-            aria-label={`Radio YT: ${autoRadioEnabled ? 'ON' : 'OFF'}`}
-            title="Radio YT: cuando la cola se vacía, sugiere canciones según lo que suena y tus gustos"
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
-              autoRadioEnabled
-                ? 'border-white/25 bg-raised-2 text-ink'
-                : 'border-white/[0.06] bg-raised text-muted hover:text-ink'
-            }`}
-          >
-            <Radio className="h-3 w-3" />
-            Radio
-          </button>
-          <button
-            type="button"
-            onClick={() => setOptionsOpen((v) => !v)}
-            aria-expanded={optionsOpen}
-            aria-controls="upnext-options"
-            aria-label="Opciones de cola"
-            title="Opciones de cola y Automix"
-            className={`rounded-md border p-1 transition-colors duration-150 cursor-pointer ${
-              optionsOpen
-                ? 'border-white/25 bg-raised-2 text-ink'
-                : 'border-white/[0.06] bg-raised text-muted hover:text-ink'
-            }`}
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-          </button>
+          {pulsoSlot ?? null}
+          {!simpleMode ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onToggleAutomix(!automixEnabled)}
+                aria-pressed={automixEnabled}
+                title="Automix: mezcla sola la siguiente canción de la cola"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
+                  automixEnabled
+                    ? 'border-live/50 bg-live/12 text-live'
+                    : 'border-white/[0.06] bg-raised text-muted hover:text-ink'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+                Automix
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleAutoRadio(!autoRadioEnabled)}
+                aria-pressed={autoRadioEnabled}
+                aria-label={`Radio YT: ${autoRadioEnabled ? 'ON' : 'OFF'}`}
+                title="Radio YT: cuando la cola se vacía, sugiere canciones según lo que suena y tus gustos"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
+                  autoRadioEnabled
+                    ? 'border-white/25 bg-raised-2 text-ink'
+                    : 'border-white/[0.06] bg-raised text-muted hover:text-ink'
+                }`}
+              >
+                <Radio className="h-3 w-3" />
+                Radio
+              </button>
+              <button
+                type="button"
+                onClick={() => setOptionsOpen((v) => !v)}
+                aria-expanded={optionsOpen}
+                aria-controls="upnext-options"
+                aria-label="Opciones de cola"
+                title="Opciones de cola y Automix"
+                className={`rounded-md border p-1 transition-colors duration-150 cursor-pointer ${
+                  optionsOpen
+                    ? 'border-white/25 bg-raised-2 text-ink'
+                    : 'border-white/[0.06] bg-raised text-muted hover:text-ink'
+                }`}
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
 
       {/* Collapsible options */}
-      {optionsOpen ? (
+      {!simpleMode && optionsOpen ? (
         <div
           id="upnext-options"
           className="flex flex-col gap-2 rounded-lg border border-white/[0.06] bg-ground p-2"
@@ -304,18 +313,21 @@ export function QueueTab({
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
             <p className="text-xs text-muted">La cola está vacía.</p>
             <p className="text-[11px] leading-relaxed text-faint">
-              Agrega canciones desde el buscador o la biblioteca.
-              {autoRadioEnabled ? ' Con Radio activa, nunca habrá silencio.' : ''}
+              {simpleMode
+                ? 'Agrega canciones desde el buscador o los archivos del PC.'
+                : `Agrega canciones desde el buscador o la biblioteca.${autoRadioEnabled ? ' Con Radio activa, nunca habrá silencio.' : ''}`}
             </p>
             <div className="mt-1 flex gap-1.5">
               <button type="button" onClick={onFetchSuggestionsNow} className={ghostBtn}>
                 <Wand2 className="h-3 w-3" />
-                Sugerir ahora
+                {simpleMode ? 'Sugerir canciones' : 'Sugerir ahora'}
               </button>
-              <button type="button" onClick={onOpenTasteSetup} className={ghostBtn}>
-                <SlidersHorizontal className="h-3 w-3" />
-                Ajustar mi radio
-              </button>
+              {!simpleMode ? (
+                <button type="button" onClick={onOpenTasteSetup} className={ghostBtn}>
+                  <SlidersHorizontal className="h-3 w-3" />
+                  Ajustar mi radio
+                </button>
+              ) : null}
             </div>
           </div>
         ) : (
@@ -400,13 +412,13 @@ export function QueueTab({
                         className="shrink-0 font-mono-tabular text-[10px] text-faint"
                         title="Hora estimada a la que empezará a sonar"
                       >
-                        ~{formatStart(startTimes[idx])}
+                        {simpleMode ? `Suena ${formatStart(startTimes[idx])}` : `~${formatStart(startTimes[idx])}`}
                       </span>
                     </div>
                     <p className="truncate text-[11px] text-muted">{item.track.channel}</p>
                     <p className="flex min-w-0 items-center gap-1 text-[10px] text-faint">
                       {item.status === 'loaded' ? (
-                        <span className="text-live">Precargada en el deck libre</span>
+                        <span className="text-live">{simpleMode ? 'Lista para sonar' : 'Precargada en el deck libre'}</span>
                       ) : item.status === 'failed' ? (
                         <span className="truncate text-danger-soft">
                           No se pudo cargar: {item.errorMessage ?? 'omitida'}
@@ -473,23 +485,27 @@ export function QueueTab({
                         <span />
                       )}
 
-                      <div className="flex items-center gap-0.5 opacity-60 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                        <button
-                          type="button"
-                          onClick={() => onLoadFromQueue('A', item.queueId)}
-                          aria-label={`Cargar en Deck A: ${item.track.title}`}
-                          className="rounded px-1.5 py-0.5 text-[10px] font-bold text-deck-a transition-colors duration-150 hover:bg-deck-a/15 cursor-pointer"
-                        >
-                          A
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onLoadFromQueue('B', item.queueId)}
-                          aria-label={`Cargar en Deck B: ${item.track.title}`}
-                          className="rounded px-1.5 py-0.5 text-[10px] font-bold text-deck-b transition-colors duration-150 hover:bg-deck-b/15 cursor-pointer"
-                        >
-                          B
-                        </button>
+                      <div className={`flex items-center gap-0.5 transition-opacity duration-150 ${simpleMode ? 'opacity-90 group-hover:opacity-100' : 'opacity-60 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+                        {!simpleMode ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onLoadFromQueue('A', item.queueId)}
+                              aria-label={`Cargar en Deck A: ${item.track.title}`}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-bold text-deck-a transition-colors duration-150 hover:bg-deck-a/15 cursor-pointer"
+                            >
+                              A
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onLoadFromQueue('B', item.queueId)}
+                              aria-label={`Cargar en Deck B: ${item.track.title}`}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-bold text-deck-b transition-colors duration-150 hover:bg-deck-b/15 cursor-pointer"
+                            >
+                              B
+                            </button>
+                          </>
+                        ) : null}
                         {idx > 0 && item.status === 'pending' ? (
                           <button
                             type="button"
@@ -537,7 +553,7 @@ export function QueueTab({
         )}
       </div>
 
-      {!optionsOpen && queue.length > 0 ? (
+      {!simpleMode && !optionsOpen && queue.length > 0 ? (
         <button
           type="button"
           onClick={() => setOptionsOpen(true)}
