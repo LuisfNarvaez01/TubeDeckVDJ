@@ -2388,6 +2388,18 @@ export function App(): ReactElement {
     setDeckPatch
   ]);
 
+  useEffect(() => {
+    if (!settingsDrawerOpen && !framesDrawerOpen) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setFramesDrawerOpen(false);
+      setSettingsDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [settingsDrawerOpen, framesDrawerOpen]);
+
   const handleToggleCueMonitor = async (deck: DeckId) => {
     const { dsp } = await ensureAudioInitialized();
     const next = !useDeckStore.getState().decks[deck].cueEnabled;
@@ -3874,7 +3886,7 @@ export function App(): ReactElement {
 
       {/* Slide-over Drawer: Marcos y Visuales */}
       {framesDrawerOpen ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/65 backdrop-blur-[2px]">
+        <div className="fixed inset-x-0 bottom-0 top-12 z-50 flex justify-end bg-black/70">
           <div
             className="flex-1"
             onClick={() => setFramesDrawerOpen(false)}
@@ -3883,9 +3895,9 @@ export function App(): ReactElement {
           <aside
             role="dialog"
             aria-label="Marcos y Visuales"
-            className="animate-drawer-in flex h-full w-[440px] max-w-[95vw] flex-col border-l border-white/[0.08] bg-surface/95 backdrop-blur-md shadow-2xl"
+            className="animate-drawer-in flex h-full w-[440px] max-w-[95vw] flex-col border-l border-t border-white/[0.08] bg-surface shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-surface px-4 py-3">
               <div className="flex items-center gap-2">
                 <Frame className="h-4 w-4 text-muted" />
                 <h2 className="text-sm font-bold text-ink">Marcos y Overlays en Vivo</h2>
@@ -3894,9 +3906,10 @@ export function App(): ReactElement {
                 type="button"
                 aria-label="Cerrar Marcos"
                 onClick={() => setFramesDrawerOpen(false)}
-                className="rounded-lg border border-white/[0.06] bg-raised p-1 text-muted hover:text-ink cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-raised px-2.5 py-1 text-xs font-medium text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
               >
                 <X className="h-4 w-4" />
+                <span>Cerrar</span>
               </button>
             </div>
             <div className="flex-1 overflow-auto p-3">
@@ -3911,7 +3924,7 @@ export function App(): ReactElement {
 
       {/* Slide-over Drawer: Ajustes del Sistema */}
       {settingsDrawerOpen ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/65 backdrop-blur-[2px]">
+        <div className="fixed inset-x-0 bottom-0 top-12 z-50 flex justify-end bg-black/70">
           <div
             className="flex-1"
             onClick={() => setSettingsDrawerOpen(false)}
@@ -3920,9 +3933,9 @@ export function App(): ReactElement {
           <aside
             role="dialog"
             aria-label="Ajustes del Sistema"
-            className="animate-drawer-in flex h-full w-[880px] max-w-[95vw] flex-col border-l border-white/[0.08] bg-surface/95 backdrop-blur-md shadow-2xl"
+            className="animate-drawer-in flex h-full w-[880px] max-w-[95vw] flex-col border-l border-t border-white/[0.08] bg-surface shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-surface px-4 py-3">
               <div className="flex items-center gap-2">
                 <Sliders className="h-4 w-4 text-muted" />
                 <h2 className="text-sm font-bold text-ink">
@@ -3933,9 +3946,10 @@ export function App(): ReactElement {
                 type="button"
                 aria-label="Cerrar Ajustes"
                 onClick={() => setSettingsDrawerOpen(false)}
-                className="rounded-lg border border-white/[0.06] bg-raised p-1 text-muted hover:text-ink cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-raised px-2.5 py-1 text-xs font-medium text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
               >
                 <X className="h-4 w-4" />
+                <span>Cerrar</span>
               </button>
             </div>
             <div className="flex-1 overflow-auto p-3">

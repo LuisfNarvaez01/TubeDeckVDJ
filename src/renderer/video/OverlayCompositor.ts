@@ -85,6 +85,7 @@ export interface OverlayConfig {
     scale: number;
     opacity: number;
   };
+  bassGlowEnabled?: boolean;
 }
 
 export function createDefaultOverlayConfig(): OverlayConfig {
@@ -122,7 +123,8 @@ export function createDefaultOverlayConfig(): OverlayConfig {
       corner: 'bottom-right',
       scale: 0.22,
       opacity: 0.95
-    }
+    },
+    bassGlowEnabled: true
   };
 }
 
@@ -489,23 +491,46 @@ export class OverlayCompositor {
     return this.config.osd.enabled && Boolean(this.osdTitle) && t >= 0 && t <= this.config.osd.durationMs;
   }
 
-  /** Soft cyan/pink glow along the top and bottom edges that follows the bass, kept at low opacity. */
+  /** Sober neutral perimeter vignette that breathes gently with the bass (capped at <= 0.10 alpha). */
   private renderBassGlow(ctx2d: CanvasRenderingContext2D): boolean {
-    const alpha = glowAlpha(this.bassSmooth);
-    if (alpha < 0.008 || typeof ctx2d.createLinearGradient !== 'function') return false;
-    const depth = Math.round(this.height * (0.1 + this.bassSmooth * 0.1));
+    if (this.motionLevel !== 'completo' || this.reducedMotion) return false;
+    if (this.config.bassGlowEnabled === false) return false;
+    const alpha = glowAlpha(this.bassSmooth, 0.1);
+    if (alpha < 0.008) return false;
+    const hasRadial = typeof ctx2d.createRadialGradient === 'function';
+    const hasLinear = typeof ctx2d.createLinearGradient === 'function';
+    if (!hasRadial && !hasLinear) return false;
+
     ctx2d.save();
     ctx2d.globalAlpha = alpha;
-    const bottom = ctx2d.createLinearGradient(0, this.height, 0, this.height - depth);
-    bottom.addColorStop(0, '#FF4FA8');
-    bottom.addColorStop(1, 'rgba(255, 79, 168, 0)');
-    ctx2d.fillStyle = bottom;
-    ctx2d.fillRect(0, this.height - depth, this.width, depth);
-    const top = ctx2d.createLinearGradient(0, 0, 0, depth * 0.7);
-    top.addColorStop(0, '#22E1F0');
-    top.addColorStop(1, 'rgba(34, 225, 240, 0)');
-    ctx2d.fillStyle = top;
-    ctx2d.fillRect(0, 0, this.width, depth * 0.7);
+    if (hasRadial) {
+      const cx = this.width * 0.5;
+      const cy = this.height * 0.5;
+      const innerR = Math.min(this.width, this.height) * 0.36;
+      const outerR = Math.hypot(cx, cy);
+      const vignette = ctx2d.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+      vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vignette.addColorStop(0.72, 'rgba(0, 0, 0, 0.45)');
+      vignette.addColorStop(0.92, 'rgba(245, 245, 246, 0.35)');
+      vignette.addColorStop(1, 'rgba(0, 0, 0, 0.85)');
+      ctx2d.fillStyle = vignette;
+      ctx2d.fillRect(0, 0, this.width, this.height);
+    } else if (hasLinear) {
+      const depth = Math.round(this.height * (0.08 + this.bassSmooth * 0.08));
+      const bottom = ctx2d.createLinearGradient(0, this.height, 0, this.height - depth);
+      bottom.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
+      bottom.addColorStop(0.35, 'rgba(245, 245, 246, 0.35)');
+      bottom.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx2d.fillStyle = bottom;
+      ctx2d.fillRect(0, this.height - depth, this.width, depth);
+
+      const top = ctx2d.createLinearGradient(0, 0, 0, depth * 0.75);
+      top.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
+      top.addColorStop(0.35, 'rgba(245, 245, 246, 0.35)');
+      top.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx2d.fillStyle = top;
+      ctx2d.fillRect(0, 0, this.width, depth * 0.75);
+    }
     ctx2d.restore();
     return true;
   }

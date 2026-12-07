@@ -140,5 +140,64 @@ describe('OverlayCompositor', () => {
       'text:Proyecta · by Lantify'
     ]);
   });
+
+  it('draws a sober neutral vignette on bass without cyan/pink and respects bassGlowEnabled and motionLevel', () => {
+    const colorStops: string[] = [];
+    const alphas: number[] = [];
+
+    const makeCtx = () => {
+      const ctx = createMockCtx2d() as CanvasRenderingContext2D & {
+        createRadialGradient: () => { addColorStop: (offset: number, color: string) => void };
+        createLinearGradient: () => { addColorStop: (offset: number, color: string) => void };
+      };
+      let currentAlpha = 1;
+      Object.defineProperty(ctx, 'globalAlpha', {
+        get: () => currentAlpha,
+        set: (v: number) => {
+          currentAlpha = v;
+          alphas.push(v);
+        }
+      });
+      const gradMock = {
+        addColorStop: vi.fn((_offset: number, color: string) => {
+          colorStops.push(color);
+        })
+      };
+      ctx.createRadialGradient = vi.fn(() => gradMock);
+      ctx.createLinearGradient = vi.fn(() => gradMock);
+      return ctx;
+    };
+
+    const compositor = new OverlayCompositor(1280, 720);
+    const ctx = makeCtx();
+    compositor.setMotionInput(1, false);
+    compositor.render(ctx, 1000);
+    compositor.render(ctx, 1080);
+    const drew = compositor.render(ctx, 1160);
+    expect(drew).toBe(true);
+
+    const forbidden = ['#22E1F0', '#FF4FA8', '34, 225, 240', '255, 79, 168'];
+    for (const stop of colorStops) {
+      for (const f of forbidden) {
+        expect(stop.toLowerCase()).not.toContain(f.toLowerCase());
+      }
+    }
+    expect(colorStops.some((c) => c.includes('245, 245, 246'))).toBe(true);
+    expect(alphas.length).toBeGreaterThan(0);
+    expect(Math.max(...alphas)).toBeLessThanOrEqual(0.1);
+
+    // motionLevel: suave and apagado must not draw the reactive vignette
+    compositor.setMotionLevel('suave');
+    expect(compositor.render(ctx, 1240)).toBe(false);
+    compositor.setMotionLevel('apagado');
+    expect(compositor.render(ctx, 1320)).toBe(false);
+
+    // bassGlowEnabled = false disables it even in completo
+    compositor.setMotionLevel('completo');
+    const cfg = createDefaultOverlayConfig();
+    cfg.bassGlowEnabled = false;
+    compositor.updateConfig(cfg);
+    expect(compositor.render(ctx, 1400)).toBe(false);
+  });
 });
 

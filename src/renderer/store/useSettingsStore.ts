@@ -49,6 +49,7 @@ interface SettingsStore {
   setQualityNotice: (msg: string | null) => void;
   setYtDlpStatus: (status: YtDlpStatus) => void;
   setOverlayConfig: (cfg: OverlayConfig) => void;
+  setBassGlowEnabled: (enabled: boolean) => void;
   setVideoMode: (mode: VideoCrossfaderMode) => void;
   setVideoMix: (mix: number) => void;
   setAutoDurationSec: (sec: number) => void;
@@ -99,6 +100,10 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
   setQualityNotice: (qualityNotice) => set({ qualityNotice }),
   setYtDlpStatus: (ytDlpStatus) => set({ ytDlpStatus }),
   setOverlayConfig: (overlayConfig) => set({ overlayConfig }),
+  setBassGlowEnabled: (enabled) =>
+    set((state) => ({
+      overlayConfig: { ...state.overlayConfig, bassGlowEnabled: enabled }
+    })),
   setVideoMode: (videoMode) => set({ videoMode }),
   setVideoMix: (videoMix) => set({ videoMix }),
   setAutoDurationSec: (autoDurationSec) => set({ autoDurationSec }),

@@ -40,21 +40,18 @@ export interface OutputBrowserWindowLike {
   on(event: 'closed', listener: () => void): void;
 }
 
-export type OutputWindowFactory = (options: {
+export interface OutputWindowOptions {
   x: number;
   y: number;
   width: number;
   height: number;
   fullscreen: boolean;
-}) => OutputBrowserWindowLike;
+  icon?: string;
+}
 
-function defaultOutputWindowFactory(options: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  fullscreen: boolean;
-}): OutputBrowserWindowLike {
+export type OutputWindowFactory = (options: OutputWindowOptions) => OutputBrowserWindowLike;
+
+function defaultOutputWindowFactory(options: OutputWindowOptions): OutputBrowserWindowLike {
   return new BrowserWindow({
     x: options.x,
     y: options.y,
@@ -64,6 +61,7 @@ function defaultOutputWindowFactory(options: {
     frame: false,
     autoHideMenuBar: true,
     backgroundColor: '#000000',
+    ...(options.icon ? { icon: options.icon } : {}),
     title: 'Proyecta — Salida Master',
     webPreferences: {
       preload: path.join(moduleDir, '../preload/index.cjs'),
@@ -79,9 +77,14 @@ function defaultOutputWindowFactory(options: {
 export const DISPLAY_SIGNAL_CHANNEL_TO_OUTPUT = 'display:signal-to-output';
 export const DISPLAY_SIGNAL_CHANNEL_TO_MAIN = 'display:signal-to-main';
 
+export interface DisplayWindowManagerOptions {
+  icon?: string;
+}
+
 export class DisplayWindowManager {
   private readonly screenApi: ScreenLike;
   private readonly outputFactory: OutputWindowFactory;
+  private readonly icon?: string;
   private mainWindow: MainBrowserWindowLike | null = null;
   private outputWindow: OutputBrowserWindowLike | null = null;
   private activeDisplayId: number | null = null;
@@ -107,10 +110,12 @@ export class DisplayWindowManager {
 
   constructor(
     screenApi: ScreenLike = screen as unknown as ScreenLike,
-    outputFactory: OutputWindowFactory = defaultOutputWindowFactory
+    outputFactory: OutputWindowFactory = defaultOutputWindowFactory,
+    options?: DisplayWindowManagerOptions
   ) {
     this.screenApi = screenApi;
     this.outputFactory = outputFactory;
+    this.icon = options?.icon;
   }
 
   listDisplays(): DisplayInfo[] {
@@ -176,7 +181,8 @@ export class DisplayWindowManager {
       y: bounds.y,
       width: bounds.width,
       height: bounds.height,
-      fullscreen: useFullscreen
+      fullscreen: useFullscreen,
+      ...(this.icon ? { icon: this.icon } : {})
     });
 
     this.outputWindow = win;

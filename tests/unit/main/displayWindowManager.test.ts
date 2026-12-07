@@ -102,4 +102,44 @@ describe('DisplayWindowManager', () => {
     ).toBe(false);
     expect(manager.getPreferredExternalDisplayId()).toBeNull();
   });
+
+  it('propagates optional icon safely to output window factory', () => {
+    const displays = [
+      { id: 1, label: 'Laptop', bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+      { id: 2, label: 'HDMI TV', bounds: { x: 1920, y: 0, width: 1920, height: 1080 } }
+    ];
+    const screenMock: ScreenLike = {
+      getPrimaryDisplay: () => displays[0],
+      getAllDisplays: () => displays,
+      on: vi.fn(),
+      removeListener: vi.fn()
+    };
+    const createWin = (): OutputBrowserWindowLike => ({
+      isDestroyed: () => false,
+      setBounds: vi.fn(),
+      setFullScreen: vi.fn(),
+      loadURL: vi.fn(async () => {}),
+      loadFile: vi.fn(async () => {}),
+      close: vi.fn(),
+      destroy: vi.fn(),
+      webContents: { isDestroyed: () => false, send: vi.fn() },
+      on: vi.fn()
+    });
+
+    const factoryWithIcon = vi.fn(() => createWin());
+    const withIcon = new DisplayWindowManager(screenMock, factoryWithIcon, {
+      icon: 'C:\\Proyecta\\build\\icon.ico'
+    });
+    expect(withIcon.openOutputWindow(2, true)).toBe(true);
+    expect(factoryWithIcon).toHaveBeenCalledWith(
+      expect.objectContaining({ icon: 'C:\\Proyecta\\build\\icon.ico' })
+    );
+
+    const factoryWithoutIcon = vi.fn(() => createWin());
+    const withoutIcon = new DisplayWindowManager(screenMock, factoryWithoutIcon);
+    expect(withoutIcon.openOutputWindow(2, true)).toBe(true);
+    expect(factoryWithoutIcon).toHaveBeenCalledWith(
+      expect.not.objectContaining({ icon: expect.anything() })
+    );
+  });
 });
