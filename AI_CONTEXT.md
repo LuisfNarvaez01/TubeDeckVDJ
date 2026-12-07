@@ -61,7 +61,7 @@ Documento de referencia técnica rápida para darle contexto inmediato del proye
   - `motionLevel` (completo/suave/apagado) en `renderer/motion/*`.
   - Requisitos del sistema en `docs/requisitos-del-sistema.md`.
   - Todos los campos nuevos del contrato son opcionales.
-- **3.9.0 (7 dic 2026 · publicación autorizada por Luis · diseño en `docs/superpowers/specs/2026-12-07-proyecta-3-9-design.md` y pulido en `docs/superpowers/specs/2026-12-07-proyecta-3-9-polish-design.md`)**:
+- **3.9.0 (publicada el 7 dic 2026 con autorización de Luis · diseño en `docs/superpowers/specs/2026-12-07-proyecta-3-9-design.md` y pulido en `docs/superpowers/specs/2026-12-07-proyecta-3-9-polish-design.md`)**:
   - **Pulido final:** diseño cian/magenta restaurado, iconos incluidos en el instalador, drawers bajo la barra nativa con foco/teclado y viñeta neutra opcional en Pantalla 2. Movimiento respetado desde el arranque (`completo/suave/apagado` y preferencia del sistema).
   - **Mensajes:** SQLite v7 (`ChatHistoryService`), archivo por fecha con paginación, reconciliación de mensajes provisionales 1:1 y limpieza del chat activo al iniciar/cerrar, a medianoche o manualmente. Sin cambios al protocolo de chat de Lantify.
   - **Karaoke:** desfase ±30 s, alinear primera línea, rebúsqueda LRCLIB sin carreras de caché/desfase, cuatro estilos con zonas reservadas para QR/OSD/promos y controles completos en Vista Sencilla. Vídeos con letra incorporada se ocultan automáticamente con opción de mostrarla de todos modos.
