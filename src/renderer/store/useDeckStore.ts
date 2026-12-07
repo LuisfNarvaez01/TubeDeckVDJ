@@ -33,6 +33,8 @@ export interface DeckRuntimeState {
   musicalKey: string | null;
   /** Track time of a beat (grid anchor) for phase metering, seconds. */
   beatAnchorSec: number | null;
+  quantizeEnabled: boolean;
+  slipEnabled: boolean;
 }
 
 function createInitialAudioFx(): DeckAudioFxState {
@@ -67,7 +69,9 @@ function createInitialDeckState(): DeckRuntimeState {
     autoGainDb: 0,
     audioFx: createInitialAudioFx(),
     musicalKey: null,
-    beatAnchorSec: null
+    beatAnchorSec: null,
+    quantizeEnabled: false,
+    slipEnabled: false
   };
 }
 

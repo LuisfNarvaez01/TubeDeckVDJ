@@ -28,6 +28,7 @@ interface MixerStore {
   cueGain: number;
   cueMix: number;
   autoGainEnabled: boolean;
+  faderStart: boolean;
   autoFadeActive: boolean;
   autoFadeTarget: DeckId | null;
   setChannelPatch: (deck: DeckId, patch: Partial<ChannelMixerState>) => void;
@@ -39,6 +40,7 @@ interface MixerStore {
   setCueGain: (level: number) => void;
   setCueMix: (blend: number) => void;
   setAutoGainEnabled: (enabled: boolean) => void;
+  setFaderStart: (enabled: boolean) => void;
   setAutoFadeState: (active: boolean, target: DeckId | null) => void;
 }
 
@@ -53,6 +55,7 @@ export const useMixerStore = create<MixerStore>((set) => ({
   cueGain: 1,
   cueMix: 0,
   autoGainEnabled: true,
+  faderStart: false,
   autoFadeActive: false,
   autoFadeTarget: null,
   setChannelPatch: (deck, patch) =>
@@ -88,5 +91,6 @@ export const useMixerStore = create<MixerStore>((set) => ({
   setCueGain: (cueGain) => set({ cueGain }),
   setCueMix: (cueMix) => set({ cueMix }),
   setAutoGainEnabled: (autoGainEnabled) => set({ autoGainEnabled }),
+  setFaderStart: (faderStart) => set({ faderStart }),
   setAutoFadeState: (autoFadeActive, autoFadeTarget) => set({ autoFadeActive, autoFadeTarget })
 }));
