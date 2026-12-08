@@ -23,7 +23,7 @@
 - **Cuenta y licencia:** se entra con la cuenta de Lantify (usuario o correo y contraseña). La licencia es un JWS Ed25519. El plan `proyecta` es solo Proyecta; los demás planes son del POS.
 - **Usuario:** Luis, en Colombia. Todo texto visible va en **español de Colombia**, corto y claro.
 - **Publicación:** repo GitHub `LuisfNarvaez01/TubeDeckVDJ`, instalador `Proyecta-Setup-X.Y.Z.exe` con autoactualización (`electron-updater`).
-- **Versión actual:** **3.9.0** (7 dic 2026).
+- **Versión actual:** **3.9.1** (8 dic 2026).
 
 ## 3. Stack
 
@@ -143,6 +143,15 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 ## 9. Bitácora (la más reciente arriba)
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-08 · Antigravity · Proyecta 3.9.1 · publicación
+- Spec aprobado con ajustes de Claude Opus (`docs/superpowers/specs/2026-12-08-proyecta-3-9-1-design.md`) e implementado en 3 worktrees paralelos (`B1`, `B2`, `B3`) integrados en `main` junto con la medición real de `dtSec` y ancla de beat en `App.tsx` (`2f7138b`).
+- **Bloque 1 (Sincronía y red lenta):** `DualDeckMediaSync` solo usa `muxed` al cargar y nunca cambia la fuente de audio en vivo; `checkVideoHealth()` degrada calidad y oculta video atrasado (`hide-video`) manteniendo la prueba de no-congelamiento 3.8.0; aviso `Conexión lenta detectada` con `Usar solo locales ahora`, `avoidSlowYouTube` solo para Automix, precarga `stream:warm` de 3 pistas e historial en Ajustes › Video y pantallas.
+- **Bloque 2 (Karaoke centrado, sincronía y Vista Sencilla):** centrado simétrico real en Pantalla 2 (`cx === w/2` sin promo) con cuenta regresiva de 4 puntos en intros >4 s; reloj directo en rAF con histéresis de crossfade (+0,08), Enhanced LRC `<mm:ss.xx>`, compensación `outputLatency + baseLatency + pitchLatency + speakerLatencyMs` con calibración por toque en `KaraokeSettings`, ajuste a frase en 2 toques y aviso de desfase >2 s con LRCLIB; Vista Sencilla con pestaña `Sugeridas`, chips dinámicos de género y panel de karaoke colapsado a 1 línea.
+- **Bloque 3 (Pulso DJ real y géneros):** léxico ampliado (`rap-hiphop` incl. Nanpa Básico, `cumbia`), eliminada la herencia de género `'before'`, tope `playedInTanda <= targetInTanda` (sin `4/3`), guardia anti-repetición de artista 45 min, medición real `dtSec` y normalización mitad/doble de BPM (desempate sin contradecir léxico), `estimateBeatAnchor` para `reg-bass-swap` con respaldo `clean-outro` y controles `Mantener género` / `Siguiente`.
+- **Verificación:** `typecheck`, **92 archivos / 478 pruebas unitarias**, `build` y **2 pruebas E2E** de Playwright en verde sobre `3.9.1`.
+- **Sin pendiente para Lantify:** no cambió `docs/integraciones/lantify-musica.md` ni `localRequestPage.ts`.
+- **Probar en la cabina:** centrado de letra en Pantalla 2 física, calibración de `Latencia de parlantes` en parlantes/Bluetooth reales, transiciones `reg-bass-swap` en pista y degradación automática de video con red lenta real.
 
 ### 2026-12-07 · Codex · Proyecta 3.9.0 · integración y cierre
 - Retomado el trabajo de Antigravity por instrucción de Luis, sin usar Claude Code: P1 ya estaba en `main`; completados e integrados P2 Mensajes (`470b1e2`), P4 Pulso (`cd11499`) y P3 Karaoke (`bfc8151`). Spec reevaluado por Codex y publicación autorizada por Luis.
