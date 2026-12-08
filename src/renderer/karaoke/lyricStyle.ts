@@ -109,19 +109,36 @@ export interface LyricSafeBox {
   maxBoxW: number;
 }
 
+export interface LyricSafeBoxOptions {
+  promoVisible?: boolean;
+  qrVisible?: boolean;
+}
+
 /**
- * Safe zone inside Screen 2 that clears the corner QR card, top singer/voting banner
- * and top/bottom marquee bars.
+ * Safe zone inside Screen 2: symmetrical (`cx === w / 2`) when no promo is visible,
+ * reserving the left promo lane only while `promoVisible === true`, and clearing the
+ * bottom QR card when `qrVisible !== false`.
  */
-export function computeLyricSafeBox(w: number, h: number): LyricSafeBox {
-  // Reserve the complete left promo lane (440 px card or 30% flyer), QR corners and OSD.
-  const safeLeft = Math.max(504, w * 0.3 + 64);
-  const safeRight = w - (Math.min(w, h) * 0.2 + 64);
+export function computeLyricSafeBox(
+  w: number,
+  h: number,
+  opts?: LyricSafeBoxOptions
+): LyricSafeBox {
+  const promoVisible = opts?.promoVisible === true;
+  const qrVisible = opts?.qrVisible !== false;
+  const symMargin = Math.round(Math.max(64, w * 0.08));
+  const safeLeft = promoVisible ? Math.max(504, w * 0.3 + 64) : symMargin;
+  const safeRight = promoVisible
+    ? w - (qrVisible ? Math.min(w, h) * 0.2 + 64 : symMargin)
+    : w - symMargin;
+  const safeBottom = qrVisible
+    ? Math.max(240, Math.round(Math.min(w, h) * 0.26 + 88))
+    : Math.max(112, Math.round(h * 0.14));
   return {
     safeLeft,
     safeRight,
     safeTop: Math.max(112, h * 0.15),
-    safeBottom: Math.max(220, h * 0.22),
+    safeBottom,
     maxBoxW: Math.max(0, safeRight - safeLeft)
   };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ArrowUpToLine, Clock, Headphones, HardDrive, Lightbulb, RefreshCw, Radio } from 'lucide-react';
+import { ArrowUpToLine, Clock, Headphones, HardDrive, Lightbulb, Play, RefreshCw, Radio } from 'lucide-react';
 import type { DeckId, DjSuggestion, DjSuggestionReason, YouTubeTrack } from '../../shared/types';
 import { shiftCamelot } from '../dj/HarmonicKey';
 import { similarityScore } from '../dj/localFallback';
@@ -20,9 +20,11 @@ const REASON_LABEL: Record<DjSuggestionReason, string> = {
 };
 
 interface SuggestionsTabProps {
+  simpleMode?: boolean;
   onLoadToDeck: (deck: DeckId, track: YouTubeTrack) => void;
   onAddToQueue: (tracks: YouTubeTrack[]) => void;
   onPlayNextInQueue: (track: YouTubeTrack) => void;
+  onPlayNow?: (track: YouTubeTrack) => void;
   onCuePreview?: (track: YouTubeTrack) => void;
 }
 
@@ -34,9 +36,11 @@ type Row = YouTubeTrack & { reasons?: DjSuggestionReason[]; meta?: string };
  * YouTube, and similar songs in the local library. All computed locally, no external AI.
  */
 export function SuggestionsTab({
+  simpleMode = false,
   onLoadToDeck,
   onAddToQueue,
   onPlayNextInQueue,
+  onPlayNow,
   onCuePreview
 }: SuggestionsTabProps): ReactElement {
   const onAirDeck = useMixerStore((s): DeckId => (s.crossfader <= 0.5 ? 'A' : 'B'));
@@ -115,14 +119,18 @@ export function SuggestionsTab({
         .map((s) => {
           const base = s.videoId.startsWith('local_') ? localById.get(s.videoId) : s;
           if (!base) return null;
-          const meta = [s.bpm ? `${Math.round(s.bpm)} BPM` : '', s.musicalKey ?? '', `${s.playCount}×`]
-            .filter(Boolean)
-            .join(' · ');
+          const meta = simpleMode
+            ? s.playCount > 1
+              ? `${s.playCount}×`
+              : ''
+            : [s.bpm ? `${Math.round(s.bpm)} BPM` : '', s.musicalKey ?? '', `${s.playCount}×`]
+                .filter(Boolean)
+                .join(' · ');
           return { ...base, reasons: s.reasons, meta } as Row;
         })
         .filter((r): r is Row => r !== null)
         .slice(0, 12),
-    [history, excluded, localById]
+    [history, excluded, localById, simpleMode]
   );
 
   const libraryRows: Row[] = useMemo(() => {
@@ -170,50 +178,74 @@ export function SuggestionsTab({
           </div>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1 opacity-80 group-hover:opacity-100">
-        {onCuePreview ? (
-          <button
-            type="button"
-            onClick={() => onCuePreview(t)}
-            title="Pre-escucha en audífonos"
-            aria-label={`Pre-escuchar ${t.title}`}
-            className="rounded border border-white/[0.08] bg-raised p-1 text-ink-soft hover:text-ink cursor-pointer"
-          >
-            <Headphones className="h-3.5 w-3.5" />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => onPlayNextInQueue(t)}
-          title="Poner como siguiente"
-          aria-label={`Poner ${t.title} como siguiente`}
-          className="rounded border border-white/[0.08] bg-raised p-1 text-ink-soft hover:text-ink cursor-pointer"
-        >
-          <ArrowUpToLine className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onAddToQueue([t])}
-          className="rounded border border-white/[0.08] bg-raised px-1.5 py-0.5 text-[11px] font-semibold text-ink-soft hover:text-ink cursor-pointer"
-        >
-          + Cola
-        </button>
-        <button
-          type="button"
-          onClick={() => onLoadToDeck('A', t)}
-          aria-label={`Cargar ${t.title} en el deck A`}
-          className="rounded border border-deck-a/45 bg-deck-a/10 px-2 py-0.5 text-[11px] font-semibold text-deck-a cursor-pointer"
-        >
-          A
-        </button>
-        <button
-          type="button"
-          onClick={() => onLoadToDeck('B', t)}
-          aria-label={`Cargar ${t.title} en el deck B`}
-          className="rounded border border-deck-b/45 bg-deck-b/10 px-2 py-0.5 text-[11px] font-semibold text-deck-b cursor-pointer"
-        >
-          B
-        </button>
+      <div className={`flex shrink-0 items-center gap-1 ${simpleMode ? '' : 'opacity-80 group-hover:opacity-100'}`}>
+        {simpleMode ? (
+          <>
+            <button
+              type="button"
+              onClick={() => (onPlayNow ? onPlayNow(t) : onLoadToDeck('A', t))}
+              aria-label={`Poner ahora: ${t.title}`}
+              className="inline-flex items-center gap-1 rounded-md bg-live px-2.5 py-1 text-[11px] font-bold text-ground transition-opacity duration-150 hover:opacity-90 cursor-pointer"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              Poner ahora
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddToQueue([t])}
+              aria-label={`A la cola: ${t.title}`}
+              className="rounded-md border border-white/[0.08] bg-raised px-2 py-1 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+            >
+              + A la cola
+            </button>
+          </>
+        ) : (
+          <>
+            {onCuePreview ? (
+              <button
+                type="button"
+                onClick={() => onCuePreview(t)}
+                title="Pre-escucha en audífonos"
+                aria-label={`Pre-escuchar ${t.title}`}
+                className="rounded border border-white/[0.08] bg-raised p-1 text-ink-soft hover:text-ink cursor-pointer"
+              >
+                <Headphones className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => onPlayNextInQueue(t)}
+              title="Poner como siguiente"
+              aria-label={`Poner ${t.title} como siguiente`}
+              className="rounded border border-white/[0.08] bg-raised p-1 text-ink-soft hover:text-ink cursor-pointer"
+            >
+              <ArrowUpToLine className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddToQueue([t])}
+              className="rounded border border-white/[0.08] bg-raised px-1.5 py-0.5 text-[11px] font-semibold text-ink-soft hover:text-ink cursor-pointer"
+            >
+              + Cola
+            </button>
+            <button
+              type="button"
+              onClick={() => onLoadToDeck('A', t)}
+              aria-label={`Cargar ${t.title} en el deck A`}
+              className="rounded border border-deck-a/45 bg-deck-a/10 px-2 py-0.5 text-[11px] font-semibold text-deck-a cursor-pointer"
+            >
+              A
+            </button>
+            <button
+              type="button"
+              onClick={() => onLoadToDeck('B', t)}
+              aria-label={`Cargar ${t.title} en el deck B`}
+              className="rounded border border-deck-b/45 bg-deck-b/10 px-2 py-0.5 text-[11px] font-semibold text-deck-b cursor-pointer"
+            >
+              B
+            </button>
+          </>
+        )}
       </div>
     </li>
   );
@@ -251,13 +283,13 @@ export function SuggestionsTab({
           Actualizar
         </button>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-1 xl:grid-cols-2">
+      <div className={`grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-1 ${simpleMode ? '' : 'xl:grid-cols-2'}`}>
         {section(
           onAirTrack ? 'Para este momento (tu historial)' : 'Para esta hora (tu historial)',
           <Lightbulb className="h-3.5 w-3.5" />,
           historyRows,
           historySize === 0
-            ? 'Aún no hay historial: las sugerencias aparecen a medida que pinchas.'
+            ? 'Aún no hay historial: las sugerencias aparecen a medida que suena música.'
             : 'Nada nuevo por ahora: todo lo que encaja ya sonó o está en la cola.'
         )}
         <div className="flex min-w-0 flex-col gap-3">

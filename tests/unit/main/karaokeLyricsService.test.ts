@@ -69,3 +69,12 @@ it('keeps refreshed lyrics in SQLite when an older lookup completes afterward', 
   const reloaded = new LyricsService(db, async () => { throw Error('must use refreshed cache'); });
   expect((await reloaded.get(Q)).synced).toContain('Nueva');
 });
+
+it('computes and caches durationDiffSec when both query and LRCLIB durations are positive', async () => {
+  const svc = new LyricsService(db, async () => response({ syncedLyrics: LRC, duration: 192 }));
+  const res = await svc.get({ ...Q, durationSec: 180 });
+  expect(res.durationDiffSec).toBe(12);
+
+  const cached = new LyricsService(db, async () => { throw Error('must use SQLite'); });
+  expect((await cached.get({ ...Q, durationSec: 180 })).durationDiffSec).toBe(12);
+});

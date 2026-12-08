@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { ChevronDown, ChevronUp, Eye, Mic, Minus, Plus, QrCode, RefreshCw, Sparkles, Users } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Eye, Mic, Minus, Plus, QrCode, RefreshCw, Sparkles, Users } from 'lucide-react';
 import { KARAOKE_MAX_OFFSET_MS, type DeckId, type KaraokeFlags } from '../../shared/types';
 import { getKaraokeController } from '../karaoke/KaraokeController';
 import { setDeckPitch, setDeckVocalReduction, useKaraokeAudioStore } from '../karaoke/karaokeAudio';
@@ -19,14 +19,16 @@ const btn =
 
 /**
  * Plain-language Karaoke panel for Vista Sencilla (waiters/cashiers/managers):
- * zero DJ jargon, quick voice/tone/lyrics controls and Screen 2 style switcher.
+ * starts collapsed as a single compact bar with 4 immediate actions and reveals
+ * lyric sync, duration warning and Screen 2 styles on demand.
  */
 export function SimpleKaraokePanel(): ReactElement {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const snap = useKaraokeStore((s) => s.snapshot);
   const { has, offsetMs } = useKaraokeStore((s) => s.lyrics);
   const lyricsStatus = useKaraokeStore((s) => s.lyricsStatus);
   const lyricStyle = useKaraokeStore((s) => s.lyricStyle);
+  const durationDiffSec = useKaraokeStore((s) => s.durationDiffSec);
   const qrOnScreen = useSongRequestStore((s) => s.snapshot.page.qrOnScreen);
 
   const crossfader = useMixerStore((s) => s.crossfader);
@@ -69,129 +71,116 @@ export function SimpleKaraokePanel(): ReactElement {
       aria-label="Karaoke en vista sencilla"
       className="flex shrink-0 flex-col gap-2 rounded-lg border border-white/[0.06] bg-ground p-2.5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Mic className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
-          <h3 className="text-xs font-semibold text-ink">Karaoke</h3>
-          <span
-            role="status"
-            className="truncate rounded-full border border-white/[0.08] bg-raised px-2 py-0.5 text-[10px] font-medium text-ink-soft"
-          >
-            {LYRIC_STATUS_LABELS[lyricsStatus]}
+      {/* Compact 1-line bar: 4 immediate actions + on-demand settings drawer */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-ink-soft">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+            <Mic className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+            Karaoke
           </span>
+          <label className="inline-flex items-center gap-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={flags.lyrics}
+              onChange={(e) => toggleFlag('lyrics', e.target.checked)}
+              className="accent-ink-2"
+            />
+            Letra
+          </label>
+          <label className="inline-flex items-center gap-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={vocal}
+              onChange={(e) => handleToggleVocal(e.target.checked)}
+              className="accent-ink-2"
+            />
+            Sin voz
+          </label>
+          <span className="inline-flex items-center gap-1">
+            <span className="text-muted">Tono</span>
+            <button
+              type="button"
+              className={btn}
+              aria-label="Bajar tono"
+              disabled={pitch <= -4}
+              onClick={() => handlePitch(pitch - 1)}
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <span className="w-6 text-center font-mono-tabular font-semibold text-ink" aria-live="polite">
+              {pitch > 0 ? `+${pitch}` : pitch}
+            </span>
+            <button
+              type="button"
+              className={btn}
+              aria-label="Subir tono"
+              disabled={pitch >= 4}
+              onClick={() => handlePitch(pitch + 1)}
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </span>
+          <label className="inline-flex items-center gap-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={qrOnScreen}
+              onChange={(e) => void window.tubedeckAPI?.setGuestPageSettings?.({ qrOnScreen: e.target.checked })}
+              className="accent-ink-2"
+            />
+            <QrCode className="h-3 w-3 text-muted" aria-hidden="true" />
+            QR en P2
+          </label>
         </div>
+
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
           className={btn}
         >
-          {expanded ? (
-            <>
-              <ChevronUp className="h-3 w-3" />
-              Ocultar
-            </>
-          ) : (
-            <>
-              <ChevronDown className="h-3 w-3" />
-              Abrir
-            </>
-          )}
+          <span>Ajustes de letra</span>
+          {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
         </button>
       </div>
 
       {expanded ? (
-        <div className="flex flex-col gap-2">
-          {/* Quick switches */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-ink-soft">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={flags.lyrics}
-                onChange={(e) => toggleFlag('lyrics', e.target.checked)}
-                className="accent-ink-2"
-              />
-              Letra en P2
-            </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={qrOnScreen}
-                onChange={(e) => void window.tubedeckAPI?.setGuestPageSettings?.({ qrOnScreen: e.target.checked })}
-                className="accent-ink-2"
-              />
-              <QrCode className="h-3 w-3 text-muted" aria-hidden="true" />
-              QR en P2
-            </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={flags.reactions}
-                onChange={(e) => toggleFlag('reactions', e.target.checked)}
-                className="accent-ink-2"
-              />
-              <Sparkles className="h-3 w-3 text-muted" aria-hidden="true" />
-              Reacciones
-            </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={flags.singers}
-                onChange={(e) => toggleFlag('singers', e.target.checked)}
-                className="accent-ink-2"
-              />
-              <Users className="h-3 w-3 text-muted" aria-hidden="true" />
-              Turnos
-            </label>
-          </div>
-
-          {/* Voice & Tone (-4..+4) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/[0.06] bg-surface px-2.5 py-1.5">
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink cursor-pointer">
-              <input
-                type="checkbox"
-                checked={vocal}
-                onChange={(e) => handleToggleVocal(e.target.checked)}
-                className="accent-ink-2"
-              />
-              Quitar voz
-            </label>
-
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-muted">Tono</span>
-              <button
-                type="button"
-                className={btn}
-                aria-label="Bajar tono"
-                disabled={pitch <= -4}
-                onClick={() => handlePitch(pitch - 1)}
-              >
-                <Minus className="h-3 w-3" />
-              </button>
-              <span className="w-8 text-center font-mono-tabular text-[11px] font-semibold text-ink" aria-live="polite">
-                {pitch > 0 ? `+${pitch}` : pitch}
-              </span>
-              <button
-                type="button"
-                className={btn}
-                aria-label="Subir tono"
-                disabled={pitch >= 4}
-                onClick={() => handlePitch(pitch + 1)}
-              >
-                <Plus className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                className={btn}
-                disabled={pitch === 0}
-                onClick={() => handlePitch(0)}
-              >
-                Normal
-              </button>
+        <div className="flex flex-col gap-2 border-t border-white/[0.06] pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-soft">
+            <span
+              role="status"
+              className="truncate rounded-full border border-white/[0.08] bg-raised px-2 py-0.5 text-[10px] font-medium text-ink-soft"
+            >
+              {LYRIC_STATUS_LABELS[lyricsStatus]}
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={flags.reactions}
+                  onChange={(e) => toggleFlag('reactions', e.target.checked)}
+                  className="accent-ink-2"
+                />
+                <Sparkles className="h-3 w-3 text-muted" aria-hidden="true" />
+                Reacciones
+              </label>
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={flags.singers}
+                  onChange={(e) => toggleFlag('singers', e.target.checked)}
+                  className="accent-ink-2"
+                />
+                <Users className="h-3 w-3 text-muted" aria-hidden="true" />
+                Turnos
+              </label>
+              {pitch !== 0 ? (
+                <button type="button" className={btn} onClick={() => handlePitch(0)}>
+                  Tono normal
+                </button>
+              ) : null}
             </div>
           </div>
 
-          {/* Hidden baked lyrics override */}
           {lyricsStatus === 'hidden-baked' ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/15 bg-raised px-2.5 py-1.5 text-[11px] text-ink">
               <span>El video ya trae letra</span>
@@ -199,6 +188,18 @@ export function SimpleKaraokePanel(): ReactElement {
                 <Eye className="h-3 w-3" />
                 Mostrar de todos modos
               </button>
+            </div>
+          ) : null}
+
+          {has && durationDiffSec !== null && Math.abs(durationDiffSec) > 2 ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-1.5 rounded-md border border-deck-b/40 bg-deck-b/10 px-2.5 py-1.5 text-[11px] text-ink"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-deck-b" aria-hidden="true" />
+              <span>
+                La letra puede ir corrida ({Math.round(Math.abs(durationDiffSec))} s de diferencia). Usa «Ajustar a esta frase».
+              </span>
             </div>
           ) : null}
 
@@ -251,9 +252,9 @@ export function SimpleKaraokePanel(): ReactElement {
                 type="button"
                 className={btn}
                 disabled={!has}
-                onClick={() => ctl.alignFirstLyricNow(playbackSec, setRemoteOffset)}
+                onClick={() => ctl.alignToPhrase(playbackSec, setRemoteOffset)}
               >
-                Sincronizar aquí
+                Ajustar a esta frase
               </button>
               <button
                 type="button"

@@ -21,7 +21,12 @@ import {
 } from './lyricStyle';
 import { MicMonitor, probeMic } from './MicMonitor';
 import { ScoreSession, chromaFromSpectrum, decideScoringMode, dominantClasses, type MicState } from './scoring';
-import { INITIAL_KARAOKE, useKaraokeStore } from './useKaraokeStore';
+import {
+  INITIAL_KARAOKE,
+  KARAOKE_SPEAKER_LATENCY_SETTING_KEY,
+  sanitizeSpeakerLatencyMs,
+  useKaraokeStore
+} from './useKaraokeStore';
 
 export const APPLAUSE_WINDOW_MS = 8000;
 const MIC_STEP_MS = 50;
@@ -34,6 +39,9 @@ export interface OnAir {
   deck: DeckId;
   timeSec: number;
   durationSec: number;
+  outputLatencyMs?: number;
+  baseLatencyMs?: number;
+  pitchLatencyMs?: number;
 }
 
 export interface KaraokeApi {
@@ -82,6 +90,9 @@ export class KaraokeController {
   private bakedLyricsDetected = false;
   private forceShowBaked = false;
   private plainText: string | null = null;
+  private durationDiffSec: number | null = null;
+  private speakerLatencyMs = 0;
+  private alignTapOffsets: number[] = [];
   private turn: Turn | null = null;
   private mic: MicMonitor;
   private micState: MicState = 'unknown';
@@ -93,6 +104,7 @@ export class KaraokeController {
   ) {
     this.mic = mic ?? new MicMonitor();
     this.layer.setLyricStyle(useKaraokeStore.getState().lyricStyle);
+    this.speakerLatencyMs = sanitizeSpeakerLatencyMs(useKaraokeStore.getState().speakerLatencyMs);
   }
 
   attachAudio(getChroma: (deck: DeckId) => { db: Float32Array; sampleRate: number; fftSize: number } | null): void {
@@ -165,6 +177,23 @@ export class KaraokeController {
     if (persist && typeof window !== 'undefined') {
       void window.tubedeckAPI?.setSetting?.(KARAOKE_LYRIC_STYLE_SETTING_KEY, clean);
     }
+  }
+
+  setSpeakerLatencyMs(ms: number, persist = true): void {
+    const clean = sanitizeSpeakerLatencyMs(ms);
+    this.speakerLatencyMs = clean;
+    useKaraokeStore.getState().setSpeakerLatencyMs(clean);
+    if (persist && typeof window !== 'undefined') {
+      void window.tubedeckAPI?.setSetting?.(KARAOKE_SPEAKER_LATENCY_SETTING_KEY, clean);
+    }
+  }
+
+  getSpeakerLatencyMs(): number {
+    return this.speakerLatencyMs;
+  }
+
+  getOnAirDeck(): DeckId | null {
+    return this.lastOnAir?.deck ?? null;
   }
 
   setForceShowBaked(force: boolean): void {
@@ -308,6 +337,8 @@ export class KaraokeController {
     this.lyricsFor = null;
     this.offsetMs = 0;
     this.plainText = null;
+    this.durationDiffSec = null;
+    this.alignTapOffsets = [];
     this.forceShowBaked = false;
     this.bakedLyricsDetected = onAir ? titleHasBakedLyrics(onAir.title) : false;
 
@@ -357,6 +388,7 @@ export class KaraokeController {
       this.lines = parseLrc(res.data.synced);
       if (offsetRevision === this.offsetRevision) this.offsetMs = clampOffsetMs(res.data.offsetMs);
       this.plainText = res.data.plainText ?? null;
+      this.durationDiffSec = res.data.durationDiffSec ?? null;
       this.layer.setLyrics(this.lines);
       this.lyricsStatus = !this.snap.flags.lyrics ? 'off' : this.lines.length > 0 ? 'synced' : 'not-found';
       this.publishLyrics();
@@ -365,6 +397,7 @@ export class KaraokeController {
 
     this.lines = [];
     if (offsetRevision === this.offsetRevision) this.offsetMs = clampOffsetMs(res.data.offsetMs ?? 0);
+    this.durationDiffSec = res.data.durationDiffSec ?? null;
     this.layer.setLyrics([]);
     if (res.data.status === 'plain-only' && res.data.plainText) {
       this.plainText = res.data.plainText;
@@ -386,7 +419,8 @@ export class KaraokeController {
       lyricsStatus: this.lyricsStatus,
       bakedLyricsDetected: this.bakedLyricsDetected,
       forceShowBaked: this.forceShowBaked,
-      plainText: this.plainText
+      plainText: this.plainText,
+      durationDiffSec: this.durationDiffSec
     });
   }
 
@@ -406,6 +440,7 @@ export class KaraokeController {
   nudgeOffset(deltaMs: number, setRemote: (videoId: string, ms: number) => Promise<Result<number>>): void {
     if (!this.lastVideoId || this.lines.length === 0) return;
     this.offsetRevision += 1;
+    this.alignTapOffsets = [];
     this.offsetMs = clampOffsetMs(this.offsetMs + deltaMs);
     void setRemote(this.lastVideoId, this.offsetMs);
     this.publishLyrics();
@@ -413,6 +448,7 @@ export class KaraokeController {
   setOffsetMs(nextMs: number, setRemote: (videoId: string, ms: number) => Promise<Result<number>>): void {
     if (!this.lastVideoId || this.lines.length === 0) return;
     this.offsetRevision += 1;
+    this.alignTapOffsets = [];
     this.offsetMs = clampOffsetMs(nextMs);
     void setRemote(this.lastVideoId, this.offsetMs);
     this.publishLyrics();
@@ -429,10 +465,61 @@ export class KaraokeController {
     const firstNonEmpty = this.lines.find((l) => l.text.trim().length > 0);
     if (!firstNonEmpty) return null;
     this.offsetRevision += 1;
+    this.alignTapOffsets = [];
     this.offsetMs = clampOffsetMs(firstNonEmpty.timeMs - playbackSec * 1000);
     void setRemote(this.lastVideoId, this.offsetMs);
     this.publishLyrics();
     return this.offsetMs;
+  }
+
+  /**
+   * Aligns the current (or nearest upcoming/first) sung phrase to `playbackSec`.
+   * Two consecutive taps on the same song average the last two offsets before saving.
+   */
+  alignToPhrase(
+    playbackSec: number,
+    setRemote: (videoId: string, ms: number) => Promise<Result<number>>
+  ): number | null {
+    if (!this.lastVideoId || this.lines.length === 0 || !Number.isFinite(playbackSec) || playbackSec < 0) {
+      return null;
+    }
+    const nonEmpty = this.lines.filter((l) => l.text.trim().length > 0);
+    if (nonEmpty.length === 0) return null;
+
+    const currentLyricMs = playbackSec * 1000 - this.totalLatencyMs(this.lastOnAir) + this.offsetMs;
+    const idx = lineIndexAt(nonEmpty, currentLyricMs);
+    let targetLine = nonEmpty[0];
+    if (idx >= 0) {
+      const cur = nonEmpty[idx];
+      const next = idx + 1 < nonEmpty.length ? nonEmpty[idx + 1] : null;
+      if (next && Math.abs(next.timeMs - currentLyricMs) < Math.abs(currentLyricMs - cur.timeMs)) {
+        targetLine = next;
+      } else {
+        targetLine = cur;
+      }
+    }
+
+    const rawOffset = clampOffsetMs(targetLine.timeMs - playbackSec * 1000);
+    this.alignTapOffsets = [...this.alignTapOffsets, rawOffset].slice(-2);
+    const averaged =
+      this.alignTapOffsets.length >= 2
+        ? clampOffsetMs((this.alignTapOffsets[0] + this.alignTapOffsets[1]) / 2)
+        : rawOffset;
+
+    this.offsetRevision += 1;
+    this.offsetMs = averaged;
+    void setRemote(this.lastVideoId, this.offsetMs);
+    this.publishLyrics();
+    return this.offsetMs;
+  }
+
+  private totalLatencyMs(onAir: OnAir | null): number {
+    return (
+      (onAir?.outputLatencyMs ?? 0) +
+      (onAir?.baseLatencyMs ?? 0) +
+      (onAir?.pitchLatencyMs ?? 0) +
+      this.speakerLatencyMs
+    );
   }
 
   private updateLyricTime(onAir: OnAir | null): void {
@@ -440,7 +527,7 @@ export class KaraokeController {
       this.layer.setLyricTime(null);
       return;
     }
-    this.layer.setLyricTime(onAir.timeSec * 1000 + this.offsetMs);
+    this.layer.setLyricTime(onAir.timeSec * 1000 - this.totalLatencyMs(onAir) + this.offsetMs);
   }
 }
 

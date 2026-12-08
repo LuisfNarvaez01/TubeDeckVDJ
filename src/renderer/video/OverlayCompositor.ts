@@ -196,7 +196,15 @@ export class OverlayCompositor {
   private reducedMotion = false;
 
   /** Extra cards drawn last (karaoke: lyrics, singers, reactions); returns true when it drew. */
-  private extraLayer: ((ctx: CanvasRenderingContext2D, nowMs: number, w: number, h: number) => boolean) | null = null;
+  private extraLayer:
+    | ((
+        ctx: CanvasRenderingContext2D,
+        nowMs: number,
+        w: number,
+        h: number,
+        safeCtx?: { promoVisible: boolean; qrVisible: boolean }
+      ) => boolean)
+    | null = null;
 
   private marqueeOffsetPx = 0;
   private lastMarqueeTickMs: number | null = null;
@@ -217,7 +225,17 @@ export class OverlayCompositor {
     this.height = height;
   }
 
-  setExtraLayer(layer: ((ctx: CanvasRenderingContext2D, nowMs: number, w: number, h: number) => boolean) | null): void {
+  setExtraLayer(
+    layer:
+      | ((
+          ctx: CanvasRenderingContext2D,
+          nowMs: number,
+          w: number,
+          h: number,
+          safeCtx?: { promoVisible: boolean; qrVisible: boolean }
+        ) => boolean)
+      | null
+  ): void {
     this.extraLayer = layer;
   }
 
@@ -855,7 +873,8 @@ export class OverlayCompositor {
     let promoA = this.promoOpacity(nowMs);
     // motion off: the promo appears and leaves without a fade
     if (level === 'apagado' && this.promo) promoA = this.promoEndedMs === null || nowMs < this.promoEndedMs ? 1 : 0;
-    if (this.promo && promoA > 0) {
+    const promoVisible = Boolean(this.promo && promoA > 0);
+    if (promoVisible && this.promo) {
       const t = Math.max(0, nowMs - this.promoStartedMs);
       const ease = 1 - Math.pow(1 - Math.min(1, t / 450), 3);
       const slide = this.reducedMotion || level !== 'completo' ? 0 : (1 - ease) * 36;
@@ -868,7 +887,8 @@ export class OverlayCompositor {
     // 5. Song-request QR card: venue logo (or name), the QR, the call to action and a small
     //    "Proyecta · Lantify" signature, in a free corner
     const qrImage = this.requestQr ?? this.qrExit?.image ?? null;
-    if (qrImage && this.qrPresence > 0.003) {
+    const qrVisible = Boolean(qrImage && this.qrPresence > 0.003);
+    if (qrVisible && qrImage) {
       const qrCaption = this.requestQr ? this.requestQrCaption : this.qrExit?.caption ?? '';
       const qrVenue = this.requestQr ? this.requestQrVenue : this.qrExit?.venue ?? '';
       const qrLogo = this.requestQr ? this.requestQrLogo : this.qrExit?.logo ?? null;
@@ -1010,7 +1030,9 @@ export class OverlayCompositor {
       drewAnything = true;
     }
 
-    if (this.extraLayer && this.extraLayer(ctx2d, nowMs, this.width, this.height)) drewAnything = true;
+    if (this.extraLayer && this.extraLayer(ctx2d, nowMs, this.width, this.height, { promoVisible, qrVisible })) {
+      drewAnything = true;
+    }
     return drewAnything;
   }
 }

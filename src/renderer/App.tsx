@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -27,6 +28,8 @@ import type {
   Crate,
   DeckId,
   MidiMapping,
+  TasteSeedTrack,
+  TasteSummary,
   VideoQualityPreference,
   FeedbackSignal,
   UpNextInfo,
@@ -66,6 +69,7 @@ import { activeQr, pendingRequestCount, tableLabel, useSongRequestStore } from '
 import { SearchBrowserTab } from './components/SearchBrowserTab';
 import {
   SimpleBoothView,
+  buildSimpleBarChips,
   persistViewMode,
   readSavedViewMode,
   type BoothViewMode,
@@ -256,6 +260,10 @@ interface ConnectedSimpleBoothViewProps {
   onToggleOutputWindow: () => void;
   onRetryDeck: (deck: DeckId) => void;
   onSelectBarChip: (chip: SimpleBarChip) => void;
+  onLoadToDeck: (deck: DeckId, track: YouTubeTrack) => void;
+  onAddToQueue: (tracks: YouTubeTrack[]) => void;
+  onPlayNextInQueue: (track: YouTubeTrack) => void;
+  onPlayNow: (tracks: YouTubeTrack[]) => void;
 }
 
 function ConnectedSimpleBoothView({
@@ -275,12 +283,45 @@ function ConnectedSimpleBoothView({
   onMasterGainChange,
   onToggleOutputWindow,
   onRetryDeck,
-  onSelectBarChip
+  onSelectBarChip,
+  onLoadToDeck,
+  onAddToQueue,
+  onPlayNextInQueue,
+  onPlayNow
 }: ConnectedSimpleBoothViewProps): ReactElement {
   const crossfader = useMixerStore((s) => s.crossfader);
   const masterGain = useMixerStore((s) => s.masterGain);
   const decks = useDeckStore((s) => s.decks);
   const requests = useSongRequestStore((s) => s.snapshot.requests);
+  const tasteProfile = useLibraryStore((s) => s.tasteProfile);
+  const recentOnAir = useLibraryStore((s) => s.recentOnAir);
+  const [tasteSummary, setTasteSummary] = useState<TasteSummary | null>(null);
+  const [tasteSeeds, setTasteSeeds] = useState<TasteSeedTrack[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    const api = window.tubedeckAPI;
+    void api?.getTasteSummary?.()?.then((res) => {
+      if (alive && res?.success) setTasteSummary(res.data);
+    });
+    void api?.getTasteSeeds?.()?.then((res) => {
+      if (alive && res?.success) setTasteSeeds(res.data);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tasteProfile?.totalPlays]);
+
+  const dynamicBarChips = useMemo(
+    () =>
+      buildSimpleBarChips({
+        tasteProfile,
+        tasteSummary,
+        seeds: tasteSeeds,
+        recentTracks: recentOnAir
+      }),
+    [tasteProfile, tasteSummary, tasteSeeds, recentOnAir]
+  );
 
   const onAirDeck: DeckId = crossfader <= 0.5 ? 'A' : 'B';
   const otherDeck: DeckId = onAirDeck === 'A' ? 'B' : 'A';
@@ -330,11 +371,21 @@ function ConnectedSimpleBoothView({
       queueCount={queueCount}
       pendingRequestsCount={pendingRequestsCount}
       activeBarChip={activeBarChip}
+      barChips={dynamicBarChips}
       barChipBusy={barChipBusy}
       masterCanvasRef={masterCanvasRef}
       pulsoSlot={<PulsoControl compact />}
       searchContent={searchContent}
       localContent={localContent}
+      suggestionsContent={
+        <SuggestionsTab
+          simpleMode
+          onLoadToDeck={onLoadToDeck}
+          onAddToQueue={onAddToQueue}
+          onPlayNextInQueue={onPlayNextInQueue}
+          onPlayNow={(track) => onPlayNow([track])}
+        />
+      }
       queueContent={queueContent}
       requestsContent={requestsContent}
       onTogglePlay={() => onTogglePlayDeck(activeDeck)}
@@ -570,7 +621,7 @@ export function App(): ReactElement {
   // Karaoke cards (lyrics, singers, score, reactions) are drawn by the overlay on Screen 2
   useEffect(() => {
     const layer = getKaraokeController().layer;
-    overlayCompRef.current.setExtraLayer((c, n, w, h) => layer.draw(c, n, w, h));
+    overlayCompRef.current.setExtraLayer((c, n, w, h, s) => layer.draw(c, n, w, h, s));
     return () => overlayCompRef.current.setExtraLayer(null);
   }, []);
   /** The song after the one on air (phone page "Sigue" and the Screen 2 "A continuación" cue). */
@@ -1566,28 +1617,61 @@ export function App(): ReactElement {
           let loudest: YouTubeTrack | null = null;
           let loudestDeck: DeckId | null = null;
           let loudestGain = 0;
+          const gains: Record<DeckId, number> = { A: 0, B: 0 };
           for (const id of ['A', 'B'] as DeckId[]) {
             const d = useDeckStore.getState().decks[id];
             const gain = stMixer.channels[id].fader * (id === 'A' ? 1 - stMixer.crossfader : stMixer.crossfader);
-            if (d.track && d.playing && gain > 0.1 && gain > loudestGain) {
-              loudestGain = gain;
+            gains[id] = d.track && d.playing && gain > 0.1 ? gain : 0;
+            if (gains[id] > loudestGain) {
+              loudestGain = gains[id];
               loudest = d.track;
               loudestDeck = id;
             }
           }
           const requestStarted = requestBridge.observeOnAir(loudest, Date.now());
           {
-            const kd = loudestDeck ? useDeckStore.getState().decks[loudestDeck] : null;
-            getKaraokeController().tick(
+            const karaokeCtl = getKaraokeController();
+            const prevKDeck = karaokeCtl.getOnAirDeck();
+            let kDeck = loudestDeck;
+            if (
+              prevKDeck &&
+              kDeck &&
+              prevKDeck !== kDeck &&
+              gains[prevKDeck] > 0.1 &&
+              gains[kDeck] <= gains[prevKDeck] + 0.08
+            ) {
+              kDeck = prevKDeck;
+            }
+            const kd = kDeck ? useDeckStore.getState().decks[kDeck] : null;
+            const kTrack = kd?.track ?? null;
+            const dspWithLatency = dsp as (AudioDspEngine & { getOutputLatencyMs?: () => number }) | null;
+            let outputLatencyMs = dspWithLatency?.getOutputLatencyMs?.() ?? 0;
+            let baseLatencyMs = 0;
+            if (outputLatencyMs === 0 && dsp) {
+              try {
+                const actx = dsp.getOutputDestinations().context;
+                if (Number.isFinite(actx.outputLatency)) outputLatencyMs = Math.max(0, actx.outputLatency * 1000);
+                if (Number.isFinite(actx.baseLatency)) baseLatencyMs = Math.max(0, actx.baseLatency * 1000);
+              } catch {
+                // DSP not initialized yet
+              }
+            }
+            const pitchLatencyMs =
+              kd && kd.keyShiftSemitones !== 0 ? Math.round((1024 / (dsp?.getSampleRate() || 48000)) * 1000) : 0;
+            const directTimeSec = kDeck ? syncs[kDeck].getCurrentTime() : 0;
+            karaokeCtl.tick(
               now,
-              loudest && loudestDeck && kd
+              kTrack && kDeck && kd
                 ? {
-                    videoId: loudest.videoId,
-                    title: loudest.title,
-                    artist: loudest.artists?.[0] ?? loudest.channel,
-                    deck: loudestDeck,
-                    timeSec: kd.currentTimeSec,
-                    durationSec: kd.durationSec
+                    videoId: kTrack.videoId,
+                    title: kTrack.title,
+                    artist: kTrack.artists?.[0] ?? kTrack.channel,
+                    deck: kDeck,
+                    timeSec: Number.isFinite(directTimeSec) && directTimeSec >= 0 ? directTimeSec : kd.currentTimeSec,
+                    durationSec: kd.durationSec,
+                    outputLatencyMs,
+                    baseLatencyMs,
+                    pitchLatencyMs
                   }
                 : null
             );
@@ -3935,6 +4019,13 @@ export function App(): ReactElement {
           onToggleOutputWindow={() => void handleToggleOutputWindow()}
           onRetryDeck={(deck) => void handleSimpleRetryDeck(deck)}
           onSelectBarChip={(chip) => void handleSelectBarChip(chip)}
+          onLoadToDeck={handleLoadToDeck}
+          onAddToQueue={(tracks) => {
+            queueEngineRef.current.enqueueMany(tracks, 'user');
+            libraryStore.setQueue(queueEngineRef.current.getQueue());
+          }}
+          onPlayNextInQueue={handlePlayNextInQueue}
+          onPlayNow={(tracks) => void handleSimplePlayNow(tracks)}
         />
       ) : null}
 

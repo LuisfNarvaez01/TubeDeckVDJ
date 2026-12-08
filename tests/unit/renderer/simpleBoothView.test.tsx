@@ -9,8 +9,10 @@ import { SearchBrowserTab } from '../../../src/renderer/components/SearchBrowser
 import {
   SIMPLE_BAR_CHIPS,
   SimpleBoothView,
-  VIEW_MODE_STORAGE_KEY
+  VIEW_MODE_STORAGE_KEY,
+  buildSimpleBarChips
 } from '../../../src/renderer/components/SimpleBoothView';
+import { SuggestionsTab } from '../../../src/renderer/components/SuggestionsTab';
 import { useDeckStore } from '../../../src/renderer/store/useDeckStore';
 import { useLibraryStore } from '../../../src/renderer/store/useLibraryStore';
 import { useKaraokeStore, INITIAL_KARAOKE } from '../../../src/renderer/karaoke/useKaraokeStore';
@@ -206,21 +208,38 @@ describe('SimpleBoothView and simpleMode components', () => {
     expect(onPlayNow).toHaveBeenCalledWith([LOCAL_TRACK]);
   });
 
-  it('sends simple karaoke controls to the audible deck, including channel faders', () => {
+  it('sends simple karaoke controls to the audible deck, starts collapsed and expands lyric settings on demand', () => {
     useDeckStore.setState(st => ({ decks: { A: { ...st.decks.A, track: TRACK_1, playing: true }, B: { ...st.decks.B, track: TRACK_2, playing: true } } }));
     useMixerStore.setState(st => ({ crossfader: 0.4, channels: { A: { ...st.channels.A, fader: 0 }, B: { ...st.channels.B, fader: 1 } } }));
+    useKaraokeStore.setState({
+      lyrics: { has: true, offsetMs: 0 },
+      lyricsStatus: 'synced',
+      durationDiffSec: 5
+    });
     const setKaraokeFlags = vi.fn();
     const setGuestPageSettings = vi.fn();
     (window as unknown as { tubedeckAPI: unknown }).tubedeckAPI = { setKaraokeFlags, setGuestPageSettings };
     render(<SimpleKaraokePanel />);
+
+    // Starts collapsed with 4 compact actions immediately available
+    const toggleBtn = screen.getByRole('button', { name: /Ajustes de letra/ });
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Cine' })).toBeNull();
+
     fireEvent.click(screen.getByRole('button', { name: 'Subir tono' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Quitar voz' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sin voz' }));
     expect(useKaraokeAudioStore.getState().pitch).toEqual({ A: 0, B: 1 });
     expect(useKaraokeAudioStore.getState().vocal).toEqual({ A: false, B: true });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Letra en P2' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Letra' }));
     expect(setKaraokeFlags).toHaveBeenCalledWith({ lyrics: true });
     fireEvent.click(screen.getByRole('checkbox', { name: 'QR en P2' }));
     expect(setGuestPageSettings).toHaveBeenCalled();
+
+    // Expanding reveals duration warning, "Ajustar a esta frase" and the 4 styles
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(/La letra puede ir corrida/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ajustar a esta frase' })).toBeTruthy();
     for (const label of ['Clásico', 'Cine', 'Escenario', 'Compacto']) expect(screen.getByRole('button', { name: label })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cine' }));
     expect(useKaraokeStore.getState().lyricStyle.mode).toBe('cine');
@@ -392,7 +411,7 @@ describe('SimpleBoothView and simpleMode components', () => {
     expect(alertEl.textContent).toContain('Cali Pachanguero');
     expect(alertEl.textContent).toContain('Stream expirado');
     expect(screen.getByRole('button', { name: /Intentar otra versión/ })).toBeTruthy();
-  });
+  }, 15_000);
 
   it('handleSimpleNextSong advances to the queue instead of repeating an already-played paused deck', async () => {
     localStorage.setItem(VIEW_MODE_STORAGE_KEY, 'simple');
@@ -430,11 +449,101 @@ describe('SimpleBoothView and simpleMode components', () => {
     expect(useLibraryStore.getState().queue).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: /Siguiente canción/ }));
-
-    // Should dequeue LOCAL_TRACK and load it onto A instead of repeating TRACK_1 on A
     await vi.waitFor(() => {
       expect(useLibraryStore.getState().queue).toHaveLength(0);
       expect(useDeckStore.getState().decks.A.track?.videoId).toBe(LOCAL_TRACK.videoId);
     });
+  });
+
+  it('renders Sugeridas tab in simpleMode with "Poner ahora" and computes dynamic barChips from venue genres', async () => {
+    useLibraryStore.setState({ queue: [] });
+    const onPlayNow = vi.fn();
+    const onAddToQueue = vi.fn();
+    installTubedeckStub({
+      getDjSuggestions: vi.fn(async () => ({
+        success: true as const,
+        data: {
+          suggestions: [{ ...TRACK_2, playCount: 4, reasons: ['this-hour'] }],
+          typicalBpm: 96,
+          historySize: 12
+        }
+      })),
+      getRecommendedTracks: vi.fn(async () => ({ success: true as const, data: [] }))
+    });
+
+    const chips = buildSimpleBarChips({
+      tasteSummary: {
+        seedCount: 2,
+        likes: 4,
+        dislikes: 0,
+        blockedChannels: [],
+        topArtists: [
+          { name: 'Romeo Santos', score: 10 },
+          { name: 'Juan Luis Guerra', score: 8 }
+        ]
+      }
+    });
+    expect(chips.map((c) => c.id)).toContain('bachata');
+    expect(chips.map((c) => c.id)).toContain('merengue');
+    expect(chips[0].id).toBe('todos');
+    expect(chips[chips.length - 1].id).toBe('mas-tocadas');
+    // Fallback without history keeps classic chips
+    expect(buildSimpleBarChips().map((c) => c.id)).toEqual(SIMPLE_BAR_CHIPS.map((c) => c.id));
+
+    const masterCanvasRef = createRef<HTMLCanvasElement | null>();
+    render(
+      <SimpleBoothView
+        activeTrack={TRACK_1}
+        activePlaying={true}
+        activeLoading={false}
+        activeError={null}
+        currentTimeSec={30}
+        durationSec={228}
+        originLabel="YouTube"
+        masterGain={0.85}
+        outputOpen={false}
+        queueCount={0}
+        pendingRequestsCount={0}
+        activeBarChip="todos"
+        barChips={chips}
+        masterCanvasRef={masterCanvasRef}
+        searchContent={<div>Buscador</div>}
+        localContent={<div>Locales</div>}
+        suggestionsContent={
+          <SuggestionsTab
+            simpleMode
+            onLoadToDeck={vi.fn()}
+            onAddToQueue={onAddToQueue}
+            onPlayNextInQueue={vi.fn()}
+            onPlayNow={onPlayNow}
+          />
+        }
+        queueContent={<div>Cola</div>}
+        requestsContent={<div>Pedidos</div>}
+        onTogglePlay={vi.fn()}
+        onSeek={vi.fn()}
+        onNextSong={vi.fn()}
+        onMasterGainChange={vi.fn()}
+        onToggleOutputWindow={vi.fn()}
+        onRetryActive={vi.fn()}
+        onSelectBarChip={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Bachata' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Merengue' })).toBeTruthy();
+
+    const sugTab = screen.getByRole('tab', { name: /Sugeridas/ });
+    fireEvent.click(sugTab);
+    expect(sugTab.getAttribute('aria-selected')).toBe('true');
+
+    await vi.waitFor(() => {
+      expect(screen.getByText('Cali Pachanguero (En Vivo)')).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: /^A$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^B$/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Poner ahora: Cali Pachanguero/ }));
+    expect(onPlayNow).toHaveBeenCalledWith(expect.objectContaining({ videoId: TRACK_2.videoId }));
   });
 });

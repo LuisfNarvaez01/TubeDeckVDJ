@@ -27,43 +27,78 @@ describe('karaoke style and track lifecycle', () => {
     expect(wrapLyricLines('x'.repeat(1000), 120, t => t.length * 10).every(t => t.length * 10 <= 120)).toBe(true);
   });
 
-  it.each(LYRIC_MODE_OPTIONS.map(o => o.id))('keeps %s inside QR/OSD/promo safe lanes, including reduced motion', mode => {
+  it.each(LYRIC_MODE_OPTIONS.map(o => o.id))('centers %s at cx === w/2 without promo and shifts only when promoVisible is true', mode => {
     for (const [w, h] of [[1920, 1080], [1366, 768], [1280, 720]]) {
-      const safe = computeLyricSafeBox(w, h);
-      expect(safe.safeLeft).toBeGreaterThan(480);
-      expect(safe.safeLeft).toBeGreaterThan(40 + w * 0.3);
-      expect(safe.safeRight).toBeLessThan(w - h * 0.2 - 30);
-      for (const position of ['bottom', 'center', 'top'] as const) {
-        const textCalls: Array<number[]> = [];
-        const boxes: Array<number[]> = [];
-        const ctx = new Proxy({}, { get: (_, p) => {
-          if (p === 'measureText') return (t: string) => ({ width: t.length * 25 });
-          if (p === 'createLinearGradient') return () => ({ addColorStop: vi.fn() });
-          if (p === 'fillText' || p === 'strokeText') return (_t: string, ...args: number[]) => textCalls.push(args);
-          if (p === 'roundRect') return (...args: number[]) => boxes.push(args);
-          return vi.fn();
-        }, set: () => true }) as CanvasRenderingContext2D;
-        const layer = new KaraokeLayer();
-        layer.setSnapshot({ ...INITIAL_KARAOKE, flags: { ...INITIAL_KARAOKE.flags, lyrics: true } });
-        layer.setLyricStyle({ ...DEFAULT_LYRIC_STYLE, mode, position, size: 'lg' });
-        layer.setLyrics([{ timeMs: 0, text: 'Una línea muy larga '.repeat(100) }, { timeMs: 10_000, text: 'Siguiente' }]);
-        layer.setLyricTime(5000);
-        layer.setReducedMotion(true);
-        expect(layer.draw(ctx, 1000, w, h)).toBe(true);
-        for (const [x, y, bw, bh] of boxes) {
-          expect(x).toBeGreaterThanOrEqual(safe.safeLeft);
-          expect(x + bw).toBeLessThanOrEqual(safe.safeRight);
-          expect(y).toBeGreaterThanOrEqual(safe.safeTop);
-          expect(y + bh).toBeLessThanOrEqual(h - safe.safeBottom);
-        }
-        for (const [x, y, maxW] of textCalls) {
-          expect(x - maxW / 2).toBeGreaterThanOrEqual(safe.safeLeft);
-          expect(x + maxW / 2).toBeLessThanOrEqual(safe.safeRight);
-          expect(y).toBeGreaterThanOrEqual(safe.safeTop);
-          expect(y).toBeLessThanOrEqual(h - safe.safeBottom);
+      const centered = computeLyricSafeBox(w, h);
+      expect((centered.safeLeft + centered.safeRight) / 2).toBe(w / 2);
+      expect(centered.safeBottom).toBeGreaterThan(computeLyricSafeBox(w, h, { qrVisible: false }).safeBottom);
+
+      const withPromo = computeLyricSafeBox(w, h, { promoVisible: true, qrVisible: true });
+      expect(withPromo.safeLeft).toBeGreaterThan(480);
+      expect(withPromo.safeLeft).toBeGreaterThan(40 + w * 0.3);
+      expect(withPromo.safeRight).toBeLessThan(w - h * 0.2 - 30);
+
+      for (const promoVisible of [false, true] as const) {
+        const safe = promoVisible ? withPromo : centered;
+        for (const position of ['bottom', 'center', 'top'] as const) {
+          const textCalls: Array<number[]> = [];
+          const boxes: Array<number[]> = [];
+          const ctx = new Proxy({}, { get: (_, p) => {
+            if (p === 'measureText') return (t: string) => ({ width: t.length * 25 });
+            if (p === 'createLinearGradient') return () => ({ addColorStop: vi.fn() });
+            if (p === 'fillText' || p === 'strokeText') return (_t: string, ...args: number[]) => textCalls.push(args);
+            if (p === 'roundRect') return (...args: number[]) => boxes.push(args);
+            return vi.fn();
+          }, set: () => true }) as CanvasRenderingContext2D;
+          const layer = new KaraokeLayer();
+          layer.setSnapshot({ ...INITIAL_KARAOKE, flags: { ...INITIAL_KARAOKE.flags, lyrics: true } });
+          layer.setLyricStyle({ ...DEFAULT_LYRIC_STYLE, mode, position, size: 'lg' });
+          layer.setLyrics([{ timeMs: 0, text: 'Una línea muy larga '.repeat(100) }, { timeMs: 10_000, text: 'Siguiente' }]);
+          layer.setLyricTime(5000);
+          layer.setReducedMotion(true);
+          expect(layer.draw(ctx, 1000, w, h, { promoVisible, qrVisible: true })).toBe(true);
+          for (const [x, y, bw, bh] of boxes) {
+            expect(x).toBeGreaterThanOrEqual(safe.safeLeft);
+            expect(x + bw).toBeLessThanOrEqual(safe.safeRight);
+            expect(y).toBeGreaterThanOrEqual(safe.safeTop);
+            expect(y + bh).toBeLessThanOrEqual(h - safe.safeBottom);
+            if (!promoVisible) {
+              expect(x + bw / 2).toBe(w / 2);
+            }
+          }
+          for (const [x, y, maxW] of textCalls) {
+            expect(x - maxW / 2).toBeGreaterThanOrEqual(safe.safeLeft);
+            expect(x + maxW / 2).toBeLessThanOrEqual(safe.safeRight);
+            expect(y).toBeGreaterThanOrEqual(safe.safeTop);
+            expect(y).toBeLessThanOrEqual(h - safe.safeBottom);
+            if (!promoVisible) {
+              expect(x).toBe(w / 2);
+            }
+          }
         }
       }
     }
+  });
+
+  it('draws intro countdown dots only when the first non-empty line is > 4 s ahead', () => {
+    const drawAt = (firstMs: number, lyricMs: number): number => {
+      const arcs: Array<number[]> = [];
+      const ctx = new Proxy({}, { get: (_, p) => {
+        if (p === 'measureText') return (t: string) => ({ width: t.length * 10 });
+        if (p === 'createLinearGradient') return () => ({ addColorStop: vi.fn() });
+        if (p === 'arc') return (...args: number[]) => arcs.push(args);
+        return vi.fn();
+      }, set: () => true }) as CanvasRenderingContext2D;
+      const layer = new KaraokeLayer();
+      layer.setSnapshot({ ...INITIAL_KARAOKE, flags: { ...INITIAL_KARAOKE.flags, lyrics: true } });
+      layer.setLyrics([{ timeMs: 0, text: '' }, { timeMs: firstMs, text: 'Primera entrada' }]);
+      layer.setLyricTime(lyricMs);
+      expect(layer.draw(ctx, 1000, 1280, 720)).toBe(true);
+      return arcs.length;
+    };
+
+    expect(drawAt(10_000, 2000)).toBe(4);
+    expect(drawAt(3500, 1000)).toBe(0);
   });
 
   it('aligns the first sung line, rounds nudges and persists full ±30 seconds', async () => {

@@ -635,6 +635,7 @@ export interface KaraokeLyricsResult {
   offsetMs: number;
   status?: KaraokeLyricsStatus;
   plainText?: string | null;
+  durationDiffSec?: number | null;
 }
 
 export type KaraokeLyricMode = 'clasico' | 'cine' | 'escenario' | 'compacto';
