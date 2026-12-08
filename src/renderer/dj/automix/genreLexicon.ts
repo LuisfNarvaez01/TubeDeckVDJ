@@ -12,6 +12,8 @@ export type Genre =
   | 'electronica'
   | 'regional-mx'
   | 'champeta'
+  | 'rap-hiphop'
+  | 'cumbia'
   | 'otros';
 
 /** Artists by genre (lowercase, no accents). Matched against channel, artists and title. */
@@ -29,7 +31,7 @@ const LEXICON: Record<Exclude<Genre, 'otros'>, string> = {
   vallenato:
     'carlos vives,silvestre dangond,diomedes diaz,jorge celedon,binomio de oro,los diablitos,peter manjarres,kaleth morales,jean carlos centeno,rolando ochoa,los gigantes del vallenato,poncho zuleta,los zuletas,ivan villazon,jorge oñate,jorge onate,los inquietos,martin elias,churo diaz,rafael orozco,bobby cruz,mono zabaleta,Los Betos,Alex Manga,Fernando Meneses,Beto Zabaleta,Los Hermanos Zuleta,Elder Dayan Diaz,Ana del Castillo,Felipe Peláez,Felipe Pelaez,Hernando Marin,Wilfran Castillo,Dayan Diaz,Sergio Luis Rodriguez,Silvestre Dangond y Juancho de la Espriella,Los K-Gos,Poncho y Emilianito',
   popular:
-    'el flaco,yeison jimenez,luis alfonso partida,jessi uribe,paola jara,pipe bueno,francy,giovanny ayala,alzate,maluma popular,jhon alex castaño,arelys henao,pipe calderon,yeison jiménez,jhonny rivera,jhonny rivera,alberto plaza,dario gomez,helenita vargas,luis alberto posada,el charrito negro,john alex castano,rigo luna,andres cabas,fabian corrales,rodolfo aicardi,marbelle,Los Rancheros de Colombia,Sixto Gallego,Alex Campos,Los Tigrillos,Ricardo Arjona popular,Luis Carlos Guerra,Pipe Pelaez,Lisandro Meza,Jhon Alex Castano,Giovanni Hoyos,Jim Reeves,Los Cantores de Chapala,Deivi Mora',
+    'el flaco,yeison jimenez,luis alfonso partida,jessi uribe,paola jara,pipe bueno,francy,giovanny ayala,alzate,maluma popular,jhon alex castaño,arelys henao,pipe calderon,yeison jiménez,jhonny rivera,jhonny rivera,alberto plaza,dario gomez,helenita vargas,luis alberto posada,el charrito negro,john alex castano,rigo luna,andres cabas,fabian corrales,marbelle,Los Rancheros de Colombia,Sixto Gallego,Alex Campos,Los Tigrillos,Ricardo Arjona popular,Luis Carlos Guerra,Pipe Pelaez,Lisandro Meza,Jhon Alex Castano,Giovanni Hoyos,Jim Reeves,Los Cantores de Chapala,Deivi Mora',
   balada:
     'ricardo arjona,jesse y joy,camila,reik,cristian castro,jose jose,luis miguel,franco de vita,ricardo montaner,sin bandera,alejandro fernandez,laura pausini,juan gabriel,manuel mijares,emmanuel,mocedades,julio iglesias,roberto carlos,jose luis perales,pablo alboran,melendi,dvicio,morat balada,carlos rivera,gloria trevi,yuri,lucero,rocio durcal,marco antonio solis,mana balada,Diego Torres,Fher Olvera,Gian Marco,Gianluca Vacchi,Axel,Bacilos,Jorge Drexler,Armando Manzanero,Eros Ramazzotti,Cristian Castro,Alexis Chaves',
   'rock-es':
@@ -39,9 +41,13 @@ const LEXICON: Record<Exclude<Genre, 'otros'>, string> = {
   electronica:
     'david guetta,calvin harris,avicii,martin garrix,marshmello,tiesto,alan walker,kygo,zedd,the chainsmokers,swedish house mafia,deadmau5,skrillex,diplo,major lazer,dj snake,afrojack,hardwell,armin van buuren,steve aoki,alesso,cedric gervais,fisher,tchami,peggy gou,fred again,jax jones,robin schulz,lost frequencies,kungs,sofi tukker,black coffee,tomorrowland,Don Diablo,Oliver Heldens,Purple Disco Machine,Meduza,Cola Boy,Disclosure,Rufus Du Sol,Clean Bandit,Gryffin,Illenium,Seven Lions,Odesza,Bob Sinclar,Daft Punk,Justice,Eric Prydz,Carl Cox,Armin,Nicky Romero,R3hab',
   'regional-mx':
-    'peso pluma,junior h,grupo frontera,fuerza regida,natanael cano,eslabon armado,gerardo ortiz,banda ms,calibre 50,los tigres del norte,intocable,el fantasma,luis r conriquez,xavi,carin leon,christian nodal,ana barbara,vicente fernandez,pedro fernandez,pepe aguilar,los angeles azules,grupo firme,los plebes del rancho,ariel camacho,marca registrada,la adictiva,julion alvarez,espinoza paz,el komander,alejandro fernandez ranchera,jenni rivera,chalino sanchez,lupillo rivera,Los Dos Carnales,T3R Elemento,Tito Double P,Gabito Ballesteros,Yahritza y su Esencia,Oscar Maydon,Netón Vega,Neton Vega,Los Bukis,Los Temerarios,Banda El Recodo,Joan Sebastian,Pesado,Alacranes Musical,Ramon Ayala,Conjunto Primavera',
+    'peso pluma,junior h,grupo frontera,fuerza regida,natanael cano,eslabon armado,gerardo ortiz,banda ms,calibre 50,los tigres del norte,intocable,el fantasma,luis r conriquez,xavi,carin leon,christian nodal,ana barbara,vicente fernandez,pedro fernandez,pepe aguilar,grupo firme,los plebes del rancho,ariel camacho,marca registrada,la adictiva,julion alvarez,espinoza paz,el komander,alejandro fernandez ranchera,jenni rivera,chalino sanchez,lupillo rivera,Los Dos Carnales,T3R Elemento,Tito Double P,Gabito Ballesteros,Yahritza y su Esencia,Oscar Maydon,Netón Vega,Neton Vega,Los Bukis,Los Temerarios,Banda El Recodo,Joan Sebastian,Pesado,Alacranes Musical,Ramon Ayala,Conjunto Primavera',
   champeta:
-    'systema solar,mr black,kevin flores,louis towers,fredy leon,sayayín,sayayin,elio boom,rafa perez,el afinaito,charles king,anne swing,melymel,lil silvio y el vega,mr black el presidente,daniela spalla,mala fe,bulova,afrobeats,burna boy,wizkid,rema,tems,ayra starr,davido,asake,tyla,Shatta Wale,Fireboy DML,Fela Kuti,Bomba Estereo,Tribilin Sound,Pacho Rey,Jay Wheeler Afro,Cabas,Tony Dize,Mr Black The Afro Gangsta,Lil Silvio,El Vega,Tribu Baharú,Ulises Bueno,Alcover'
+    'systema solar,mr black,kevin flores,louis towers,fredy leon,sayayín,sayayin,elio boom,rafa perez,el afinaito,charles king,anne swing,melymel,lil silvio y el vega,mr black el presidente,daniela spalla,mala fe,bulova,afrobeats,burna boy,wizkid,rema,tems,ayra starr,davido,asake,tyla,Shatta Wale,Fireboy DML,Fela Kuti,Bomba Estereo,Tribilin Sound,Pacho Rey,Jay Wheeler Afro,Cabas,Tony Dize,Mr Black The Afro Gangsta,Lil Silvio,El Vega,Tribu Baharú,Ulises Bueno,Alcover',
+  'rap-hiphop':
+    'nanpa basico,alcolirykoz,canserbero,residente,afaz natural,crudo means raw,santa fe klan,gera mx,aleman,trueno,wos,duki,rels b,nach,porta,kase o,ak47,zpu,chojin,tres coronas,la etnnia,cypress hill,control machete',
+  cumbia:
+    'los angeles azules,sonora dinamita,pastor lopez,los corraleros de majagual,rodolfo aicardi,celso pina,lisandro meza cumbia,grupo kual,aaron y su grupo ilusion,sonora tropicana'
 };
 
 const key = (s: string): string =>

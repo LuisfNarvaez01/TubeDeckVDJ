@@ -3,7 +3,7 @@ import { BpmAndWaveformEngine } from '../../../src/renderer/dj/BpmAndWaveformEng
 import { bpmConfidenceForEstimate, planPulsoTransition } from '../../../src/renderer/dj/pulso/transitionPlanner';
 import { useDeckStore } from '../../../src/renderer/store/useDeckStore';
 import type { YouTubeTrack } from '../../../src/shared/types';
-const track = (videoId: string): YouTubeTrack => ({ videoId, title: 'Tusa', channel: 'Karol G', durationSec: 180, thumbnailUrl: '', isLive: false });
+const track = (videoId: string): YouTubeTrack => ({ videoId, title: 'Titanium', channel: 'David Guetta', durationSec: 180, thumbnailUrl: '', isLive: false });
 const plan = () => {
   const { A, B } = useDeckStore.getState().decks;
   return planPulsoTransition(

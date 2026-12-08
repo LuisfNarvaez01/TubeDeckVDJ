@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { parseViews } from '../../../src/renderer/dj/automix/parseViews';
 import { isOfficial, passesQuality } from '../../../src/renderer/dj/automix/qualityFilter';
-import { genreOf, isNeighbour } from '../../../src/renderer/dj/automix/genreOf';
+import { genreOf, isGenrePlausibleForBpm, isNeighbour } from '../../../src/renderer/dj/automix/genreOf';
 import {
   pickBest,
   scoreCandidate,
@@ -61,11 +61,60 @@ describe('quality filter', () => {
 });
 
 describe('genres', () => {
-  it('lexicon first, then title words, then inherited', () => {
+  it('lexicon first, then title words, then default otros without blind inheritance', () => {
     expect(genreOf(yt(1, 'Bichota', 'Karol G'))).toBe('reggaeton');
     expect(genreOf(yt(2, 'Cali Pachanguero', 'Grupo Niche - Topic'))).toBe('salsa');
     expect(genreOf(yt(3, 'Mix de vallenato viejo', 'Canal X'))).toBe('vallenato');
-    expect(genreOf(yt(4, 'Algo sin pistas', 'Canal X'), 'bachata')).toBe('bachata');
+    expect(genreOf(yt(4, 'Algo sin pistas', 'Canal X'))).toBe('otros');
+    expect(genreOf(yt(5, 'Inseguridad', 'Nanpa Básico - Topic'))).toBe('rap-hiphop');
+    expect(genreOf(yt(6, 'El Ladrón', 'Sonora Dinamita'))).toBe('cumbia');
+    expect(genreOf(yt(7, 'Cómo Te Voy a Olvidar', 'Los Ángeles Azules'))).toBe('cumbia');
+  });
+  it('never contradicts a lexicon artist by BPM and validates BPM plausibility half/double', () => {
+    expect(isGenrePlausibleForBpm('reggaeton', 180)).toBe(true); // half-time 90
+    expect(isGenrePlausibleForBpm('reggaeton', 128)).toBe(false);
+    expect(isGenrePlausibleForBpm('electronica', 128)).toBe(true);
+    expect(genreOf(yt(8, 'Inseguridad', 'Nanpa Básico'), 'otros', 128)).toBe('rap-hiphop');
+    expect(genreOf(yt(9, 'Tema sin pistas', 'Desconocido'), 'salsa', 135)).toBe('otros');
+  });
+  it('does not inherit salsa onto an unknown artist in Automix or scoreCandidate', async () => {
+    const recentSalsa = [ref(1, 'Vivir Mi Vida', 'Marc Anthony', 'salsa')];
+    const unknownCandidate = yt(10, 'Tema Sin Pistas', 'Artista Desconocido', { official: true });
+    expect(scoreCandidate(ctx(recentSalsa), unknownCandidate).genre).toBe('otros');
+
+    const engine = new QueueAndAutomixEngine();
+    const cbs: AutomixCallbacks = {
+      loadDeck: vi.fn(async () => {}),
+      startTransition: vi.fn(async () => {}),
+      onTrackSkipped: vi.fn()
+    };
+    const baseTick: AutomixTickContext = {
+      activeDeck: 'A',
+      activeVideoId: id(11),
+      otherDeckVideoId: null,
+      elapsedSec: 10,
+      remainingSec: 100,
+      isActivePlaying: true,
+      isActiveEnded: false
+    };
+    await engine.tick(
+      { ...baseTick, activeTitle: 'Cali Pachanguero', activeChannel: 'Grupo Niche' },
+      { enabled: true, preloadLeadSec: 30, crossfadeDurationSec: 8, outroTriggerSec: 8, autoRadioEnabled: false, fadeType: 'smart-crossfade', pulsoEnabled: true },
+      cbs
+    );
+    await engine.tick(
+      { ...baseTick, activeVideoId: id(12), activeTitle: 'Inseguridad', activeChannel: 'Nanpa Básico' },
+      { enabled: true, preloadLeadSec: 30, crossfadeDurationSec: 8, outroTriggerSec: 8, autoRadioEnabled: false, fadeType: 'smart-crossfade', pulsoEnabled: true },
+      cbs
+    );
+    expect(engine.getPulsoStatus().tanda.genre).toBe('rap-hiphop');
+
+    await engine.tick(
+      { ...baseTick, activeVideoId: id(13), activeTitle: 'Algo Desconocido', activeChannel: 'Canal X' },
+      { enabled: true, preloadLeadSec: 30, crossfadeDurationSec: 8, outroTriggerSec: 8, autoRadioEnabled: false, fadeType: 'smart-crossfade', pulsoEnabled: true },
+      cbs
+    );
+    expect(engine.getPulsoStatus().tanda.genre).toBe('otros');
   });
   it('neighbour matrix', () => {
     expect(isNeighbour('reggaeton', 'pop-latino')).toBe(true);

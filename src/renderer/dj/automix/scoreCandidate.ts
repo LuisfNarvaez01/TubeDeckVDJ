@@ -8,6 +8,7 @@ import { parseViews } from './parseViews';
 export const FAMOUS_VIEWS = 10_000_000;
 export const NOVELTY_RATE = 0.2;
 export const SONG_REPEAT_MS = 3 * 60 * 60 * 1000;
+export const ARTIST_REPEAT_MS = 45 * 60 * 1000;
 export const ARTIST_GAP = 4;
 
 export interface PlayedRef {
@@ -16,6 +17,7 @@ export interface PlayedRef {
   channel: string;
   artists?: string[];
   genre: Genre;
+  playedAtMs?: number;
 }
 
 export interface ScoreContext {
@@ -25,6 +27,8 @@ export interface ScoreContext {
   runTarget: number;
   /** When each song last played, by video id (this session). */
   lastPlayedAt: Map<string, number>;
+  /** When each artist last played, by normalized artist key (this session). */
+  lastArtistAt?: Map<string, number>;
   insights: Pick<
     AutomixInsights,
     | 'knownVideoIds'
@@ -65,7 +69,7 @@ export const artistKey = (name: string): string =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
-const artistsOf = (t: Pick<YouTubeTrack, 'channel' | 'artists'>): string[] =>
+export const artistsOf = (t: Pick<YouTubeTrack, 'channel' | 'artists'>): string[] =>
   (t.artists?.length ? t.artists : (t.channel ?? '').split(/\s*(?:,|&| x | y | feat\.? | ft\.? )\s*/i))
     .map(artistKey)
     .filter((k) => k.length >= 2);
@@ -94,7 +98,7 @@ export function isKnown(track: YouTubeTrack, ctx: Pick<ScoreContext, 'insights' 
 /** Pure decision for one automix candidate: accepted or not, with a score to rank the accepted ones. */
 export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
   const run = currentRun(ctx.recent);
-  const genre = genreOf(track, run.genre);
+  const genre = genreOf(track, 'otros');
   const no = (reason: string): Scored => ({ accepted: false, score: -Infinity, reason, genre, novel: false });
 
   if (!passesQuality(track)) return no('calidad');
@@ -121,11 +125,27 @@ export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
   for (const r of ctx.recent.slice(-ARTIST_GAP)) {
     if (r.videoId === track.videoId || (!ctx.relaxArtist && artistsOf(r).some((k) => mine.has(k)))) return no('artista reciente');
   }
+  if (usePulso && !ctx.relaxArtist) {
+    for (const k of mine) {
+      const artistAt = ctx.lastArtistAt?.get(k);
+      if (artistAt !== undefined && ctx.now - artistAt < ARTIST_REPEAT_MS) {
+        return no('artista reciente (45 min)');
+      }
+    }
+    for (const r of ctx.recent) {
+      if (r.playedAtMs !== undefined && ctx.now - r.playedAtMs < ARTIST_REPEAT_MS) {
+        if (artistsOf(r).some((k) => mine.has(k))) return no('artista reciente (45 min)');
+      }
+    }
+  }
 
   if (ctx.recent.length > 0) {
     if (!isNeighbour(run.genre, genre)) return no('género lejano');
     if (genre !== run.genre && run.genre !== 'otros' && genre !== 'otros' && !ctx.relaxRun && run.length < ctx.runTarget) {
       return no('aún no toca girar');
+    }
+    if (usePulso && !ctx.relaxRun && run.genre !== 'otros' && run.length >= ctx.runTarget && genre === run.genre) {
+      return no('toca girar de género');
     }
   }
 

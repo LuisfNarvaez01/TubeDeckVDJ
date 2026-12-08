@@ -1,8 +1,15 @@
 import { harmonicMatch } from '../../../shared/camelot';
+import type { Genre } from '../automix/genreLexicon';
 import { genreOf, isNeighbour } from '../automix/genreOf';
 import { isKaraokeTrack } from './silenceTrim';
 
-export type PulsoTransitionStrategy = 'eq-swap' | 'filter-sweep' | 'echo-cut' | 'smooth-fade';
+export type PulsoTransitionStrategy =
+  | 'reg-bass-swap'
+  | 'clean-outro'
+  | 'eq-swap'
+  | 'filter-sweep'
+  | 'echo-cut'
+  | 'smooth-fade';
 export type PulsoTransitionPlanMode = 'smart' | 'smooth';
 
 export interface PulsoDeckPlanInput {
@@ -11,6 +18,8 @@ export interface PulsoDeckPlanInput {
   artists?: string[];
   bpm: number | null;
   bpmConfidence?: number | null;
+  beatAnchorSec?: number | null;
+  hasReliableAnchor?: boolean;
   musicalKey?: string | null;
 }
 
@@ -28,6 +37,20 @@ export interface PulsoTransitionPlan {
 }
 
 const MIN_BPM_CONFIDENCE = 0.3;
+const MIN_ANCHOR_BPM_CONFIDENCE = 0.55;
+
+const CLEAN_OUTRO_GENRES: ReadonlySet<Genre> = new Set([
+  'salsa',
+  'merengue',
+  'vallenato',
+  'popular',
+  'regional-mx',
+  'cumbia',
+  'rap-hiphop',
+  'bachata'
+]);
+
+const BASS_SWAP_GENRES: ReadonlySet<Genre> = new Set(['reggaeton', 'champeta']);
 
 /** Compares incoming BPM across 1x, 2x, and 0.5x so half/double-time tracks match cleanly (e.g. 70 vs 140). */
 export function normalizedBpmDiffRatio(outgoingBpm: number, incomingBpm: number): number {
@@ -48,6 +71,16 @@ function hasReliableBpm(input: PulsoDeckPlanInput): boolean {
     return false;
   }
   return typeof input.bpmConfidence === 'number' && Number.isFinite(input.bpmConfidence) && input.bpmConfidence >= MIN_BPM_CONFIDENCE;
+}
+
+function hasSufficientBeatAnchor(input: PulsoDeckPlanInput): boolean {
+  if (!hasReliableBpm(input)) return false;
+  if ((input.bpmConfidence ?? 0) < MIN_ANCHOR_BPM_CONFIDENCE) return false;
+  if (input.hasReliableAnchor === false || input.beatAnchorSec === null) return false;
+  if (input.beatAnchorSec !== undefined) {
+    return Number.isFinite(input.beatAnchorSec) && input.beatAnchorSec >= 0;
+  }
+  return true;
 }
 
 /** Cached tempo needs fresh evidence for the same beat or its half/double interpretation. */
@@ -72,18 +105,23 @@ export function planPulsoTransition(
     isKaraokeTrack(outgoing.title, outgoing.channel) ||
     isKaraokeTrack(incoming.title, incoming.channel);
 
-  const outGenre = genreOf({
-    title: outgoing.title ?? '',
-    channel: outgoing.channel ?? '',
-    artists: outgoing.artists
-  });
+  const outGenre = genreOf(
+    {
+      title: outgoing.title ?? '',
+      channel: outgoing.channel ?? '',
+      artists: outgoing.artists
+    },
+    'otros',
+    outgoing.bpm
+  );
   const inGenre = genreOf(
     {
       title: incoming.title ?? '',
       channel: incoming.channel ?? '',
       artists: incoming.artists
     },
-    outGenre
+    'otros',
+    incoming.bpm
   );
 
   if (karaoke) {
@@ -116,7 +154,37 @@ export function planPulsoTransition(
     };
   }
 
-  if (!hasReliableBpm(outgoing) || !hasReliableBpm(incoming)) {
+  const sameOrNeighbour = outGenre === inGenre || isNeighbour(outGenre, inGenre);
+  if (!sameOrNeighbour) {
+    return {
+      strategy: 'echo-cut',
+      durationSec: 2.2,
+      label: 'Eco y Corte',
+      reason: 'genero-lejano',
+      operatorNote: null
+    };
+  }
+
+  if (CLEAN_OUTRO_GENRES.has(outGenre) || CLEAN_OUTRO_GENRES.has(inGenre)) {
+    return {
+      strategy: 'clean-outro',
+      durationSec: outGenre === inGenre ? 3.2 : 3.6,
+      label: 'Mezcla Limpia',
+      reason: 'clean-outro',
+      operatorNote: null
+    };
+  }
+
+  const isBassSwapPair = BASS_SWAP_GENRES.has(outGenre) && BASS_SWAP_GENRES.has(inGenre);
+  const hasRawBpm =
+    typeof outgoing.bpm === 'number' &&
+    Number.isFinite(outgoing.bpm) &&
+    outgoing.bpm > 0 &&
+    typeof incoming.bpm === 'number' &&
+    Number.isFinite(incoming.bpm) &&
+    incoming.bpm > 0;
+
+  if (!hasRawBpm) {
     return {
       strategy: 'smooth-fade',
       durationSec: 5,
@@ -127,24 +195,60 @@ export function planPulsoTransition(
   }
 
   const bpmDiffRatio = normalizedBpmDiffRatio(outgoing.bpm!, incoming.bpm!);
-  const sameOrNeighbour = outGenre === inGenre || isNeighbour(outGenre, inGenre);
 
-  if (!sameOrNeighbour || bpmDiffRatio > 0.12) {
+  if (isBassSwapPair) {
+    if (!hasReliableBpm(outgoing) || !hasReliableBpm(incoming)) {
+      return {
+        strategy: 'clean-outro',
+        durationSec: 3.2,
+        label: 'Mezcla Limpia',
+        reason: 'sin-ancla',
+        operatorNote: 'Mezcla sin ancla'
+      };
+    }
+    if (bpmDiffRatio > 0.08) {
+      return {
+        strategy: 'echo-cut',
+        durationSec: 2.2,
+        label: 'Eco y Corte',
+        reason: 'bpm-lejano',
+        operatorNote: null
+      };
+    }
+    if (bpmDiffRatio <= 0.06 && hasSufficientBeatAnchor(outgoing) && hasSufficientBeatAnchor(incoming)) {
+      return {
+        strategy: 'reg-bass-swap',
+        durationSec: 6,
+        label: 'Swap Bajos',
+        reason: 'reg-bass-swap',
+        operatorNote: null
+      };
+    }
     return {
-      strategy: 'echo-cut',
-      durationSec: 3.5,
-      label: 'Eco y Corte',
-      reason: !sameOrNeighbour ? 'genero-lejano' : 'bpm-lejano',
+      strategy: 'clean-outro',
+      durationSec: 3.4,
+      label: 'Mezcla Limpia',
+      reason: bpmDiffRatio <= 0.06 ? 'sin-ancla' : 'bpm-medio',
       operatorNote: null
+    };
+  }
+
+  if (!hasReliableBpm(outgoing) || !hasReliableBpm(incoming)) {
+    return {
+      strategy: 'smooth-fade',
+      durationSec: 5,
+      label: 'Fundido Suave',
+      reason: 'sin-bpm',
+      operatorNote: 'Fundido sin BPM'
     };
   }
 
   if (bpmDiffRatio > 0.08) {
     return {
-      strategy: 'filter-sweep',
-      durationSec: 6,
-      label: 'Barrido Filtro',
-      reason: 'bpm-medio',
+      strategy: 'echo-cut',
+      durationSec: 2.2,
+      label: 'Eco y Corte',
+      reason: 'bpm-lejano',
       operatorNote: null
     };
   }
@@ -153,8 +257,16 @@ export function planPulsoTransition(
     outgoing.musicalKey && incoming.musicalKey
       ? harmonicMatch(outgoing.musicalKey, incoming.musicalKey)
       : null;
-  const durationSec =
-    harmonic === 'same' || harmonic === 'compatible' ? 10 : outGenre === inGenre ? 9 : 8;
+  const isElectronica = outGenre === 'electronica' || inGenre === 'electronica';
+  const durationSec = isElectronica
+    ? harmonic === 'same' || harmonic === 'compatible'
+      ? 10.5
+      : outGenre === inGenre
+        ? 9.5
+        : 8.5
+    : harmonic === 'same' || harmonic === 'compatible'
+      ? 8
+      : 6.5;
 
   return {
     strategy: 'eq-swap',
