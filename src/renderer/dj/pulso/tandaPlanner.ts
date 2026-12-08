@@ -31,6 +31,19 @@ export function drawTandaTarget(
   return min + Math.floor(Math.min(0.9999, Math.max(0, random())) * (max - min + 1));
 }
 
+/** Returns neighbouring genres ranked by the active energy profile and hour of day. */
+export function listNeighbourGenres(
+  currentGenre: Genre,
+  profile: EnergyProfile,
+  hourOfDay: number
+): Genre[] {
+  return ALL_GENRES
+    .filter((g) => g !== currentGenre && isNeighbour(currentGenre, g))
+    .map((g) => ({ genre: g, score: energyFitScore(g, profile, hourOfDay) }))
+    .sort((a, b) => b.score - a.score)
+    .map((r) => r.genre);
+}
+
 /**
  * Picks the best neighbouring genre (from `LINKS` in `genreOf.ts`) for the next tanda,
  * ranked by the active energy profile and hour of day.
@@ -78,11 +91,13 @@ export function buildTandaStatus(
   tandaSize: TandaSize = 'standard'
 ): TandaStatus {
   const run = currentRun(recent);
-  const { min, max } = TANDA_BOUNDS[tandaSize];
-  const target = Math.max(min, Math.min(max, tandaTarget));
+  const { min } = TANDA_BOUNDS[tandaSize];
+  const baseMin = tandaTarget > 0 ? Math.min(min, tandaTarget) : min;
+  const target = Math.max(1, baseMin, tandaTarget);
+  const playedInTanda = run.length === 0 ? 0 : Math.min(run.length, target);
   return {
     genre: run.genre,
-    playedInTanda: run.length,
+    playedInTanda,
     targetInTanda: target,
     nextGenreHint:
       nextGenreHint !== undefined

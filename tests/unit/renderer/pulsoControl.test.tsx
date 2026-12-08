@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PulsoControl } from '../../../src/renderer/components/PulsoControl';
 import { usePulsoStore } from '../../../src/renderer/store/usePulsoStore';
 
@@ -10,9 +10,15 @@ describe('PulsoControl', () => {
       energyProfile: 'auto',
       tandaStatus: null,
       lastTransitionLabel: null,
+      operatorNote: null,
+      holdGenreNonce: 0,
+      nextTandaNonce: 0,
+      onHoldCurrentGenre: null,
+      onForceNextTandaGenre: null,
       loaded: true
     });
   });
+  afterEach(cleanup);
 
   it('toggles Modo Pulso, navigates energy profiles with keyboard, and displays tanda status', () => {
     render(<PulsoControl />);
@@ -50,5 +56,31 @@ describe('PulsoControl', () => {
     expect(screen.getByText('Salsa')).toBeTruthy();
     expect(screen.getByText('(2/3)')).toBeTruthy();
     expect(screen.getByText(/Mezcla EQ Swap/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Mantener género/i }));
+    expect(usePulsoStore.getState().holdGenreNonce).toBe(1);
+    expect(screen.getByText('(2/5)')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Siguiente: Merengue/i }));
+    expect(usePulsoStore.getState().nextTandaNonce).toBe(1);
+  });
+
+  it('never displays 4/3 and triggers registered shortcut handlers', () => {
+    const onHold = vi.fn();
+    const onNext = vi.fn();
+    usePulsoStore.setState({
+      enabled: true,
+      tandaStatus: { genre: 'salsa', playedInTanda: 4, targetInTanda: 3, nextGenreHint: 'cumbia' },
+      onHoldCurrentGenre: onHold,
+      onForceNextTandaGenre: onNext
+    });
+    render(<PulsoControl />);
+    expect(screen.queryByText('(4/3)')).toBeNull();
+    expect(screen.getByText('(3/3)')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Mantener género/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Siguiente: Cumbia/i }));
+    expect(onHold).toHaveBeenCalledTimes(1);
+    expect(onNext).toHaveBeenCalledTimes(1);
   });
 });

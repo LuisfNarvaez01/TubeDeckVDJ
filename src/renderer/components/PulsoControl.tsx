@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactElement } from 'react';
-import { Activity } from 'lucide-react';
+import { Activity, Plus, SkipForward } from 'lucide-react';
 import type { Genre } from '../dj/automix/genreOf';
 import { ENERGY_PROFILE_LABEL, type EnergyProfile } from '../dj/pulso/energyCurve';
 import { usePulsoStore } from '../store/usePulsoStore';
@@ -20,15 +20,19 @@ const GENRE_DISPLAY: Record<Genre, string> = {
   electronica: 'Electrónica',
   'regional-mx': 'Regional',
   champeta: 'Champeta',
+  'rap-hiphop': 'Rap / Hip-Hop',
+  cumbia: 'Cumbia',
   otros: 'Mix'
 };
 
 interface PulsoControlProps {
   compact?: boolean;
+  onHoldGenre?: () => void;
+  onNextTanda?: () => void;
 }
 
 /** Standalone Pulso autonomous DJ control: toggle, energy profile selector and live tanda readout. */
-export function PulsoControl({ compact = false }: PulsoControlProps): ReactElement {
+export function PulsoControl({ compact = false, onHoldGenre, onNextTanda }: PulsoControlProps): ReactElement {
   const enabled = usePulsoStore((s) => s.enabled);
   const energyProfile = usePulsoStore((s) => s.energyProfile);
   const tandaStatus = usePulsoStore((s) => s.tandaStatus);
@@ -36,6 +40,8 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
   const lastTransitionLabel = usePulsoStore((s) => s.lastTransitionLabel);
   const setEnabled = usePulsoStore((s) => s.setEnabled);
   const setEnergyProfile = usePulsoStore((s) => s.setEnergyProfile);
+  const requestHoldCurrentGenre = usePulsoStore((s) => s.requestHoldCurrentGenre);
+  const requestForceNextTandaGenre = usePulsoStore((s) => s.requestForceNextTandaGenre);
   const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const handleProfileKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -54,6 +60,18 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
   };
 
   const genreLabel = tandaStatus ? GENRE_DISPLAY[tandaStatus.genre] : null;
+  const nextGenreLabel = tandaStatus?.nextGenreHint ? GENRE_DISPLAY[tandaStatus.nextGenreHint] : 'Otro';
+  const safePlayed = tandaStatus ? Math.min(tandaStatus.playedInTanda, Math.max(1, tandaStatus.targetInTanda)) : 0;
+
+  const handleHoldGenre = () => {
+    requestHoldCurrentGenre();
+    onHoldGenre?.();
+  };
+
+  const handleNextTanda = () => {
+    requestForceNextTandaGenre();
+    onNextTanda?.();
+  };
 
   return (
     <div
@@ -117,25 +135,45 @@ export function PulsoControl({ compact = false }: PulsoControlProps): ReactEleme
       </div>
 
       {enabled && (
-        <div
-          aria-live="polite"
-          className="flex items-center justify-between gap-2 text-[11px] text-ink-soft"
-        >
-          <span className="truncate">
-            Pulso
-            {genreLabel && tandaStatus && tandaStatus.playedInTanda > 0 ? (
-              <>
-                {' · Tanda '}
-                <span className="text-ink font-medium">{genreLabel}</span>{' '}
-                <span className="font-mono-tabular text-live">
-                  ({tandaStatus.playedInTanda}/{tandaStatus.targetInTanda})
-                </span>
-              </>
-            ) : (
-              ' · Escuchando mezcla'
-            )}
-            {operatorNote ? ` · ${operatorNote}` : lastTransitionLabel ? ` · Mezcla ${lastTransitionLabel}` : ''}
-          </span>
+        <div className="flex flex-col gap-1.5">
+          <div
+            aria-live="polite"
+            className="flex items-center justify-between gap-2 text-[11px] text-ink-soft"
+          >
+            <span className="truncate">
+              Pulso
+              {genreLabel && tandaStatus && safePlayed > 0 ? (
+                <>
+                  {' · Tanda '}
+                  <span className="text-ink font-medium">{genreLabel}</span>{' '}
+                  <span className="font-mono-tabular text-live">
+                    ({safePlayed}/{tandaStatus.targetInTanda})
+                  </span>
+                </>
+              ) : (
+                ' · Escuchando mezcla'
+              )}
+              {operatorNote ? ` · ${operatorNote}` : lastTransitionLabel ? ` · Mezcla ${lastTransitionLabel}` : ''}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Atajos de tanda de Pulso">
+            <button
+              type="button"
+              onClick={handleHoldGenre}
+              className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2 py-0.5 text-[10px] font-medium text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-live cursor-pointer"
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              <span>Mantener género</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleNextTanda}
+              className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2 py-0.5 text-[10px] font-medium text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-live cursor-pointer"
+            >
+              <SkipForward className="h-3 w-3" aria-hidden="true" />
+              <span>Siguiente: {nextGenreLabel}</span>
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -4,12 +4,14 @@ import type { AutomixInsights, DeckId, YouTubeTrack } from '../../shared/types';
 import { genreOf, type Genre } from './automix/genreOf';
 import { buildMomentSeeds, pickSeed } from './automix/momentSeeds';
 import { passesQuality } from './automix/qualityFilter';
-import { currentRun, pickBest, type PlayedRef } from './automix/scoreCandidate';
+import { currentRun, pickBest, artistsOf, type PlayedRef } from './automix/scoreCandidate';
 import type { EnergyProfile } from './pulso/energyCurve';
 import {
   buildTandaStatus,
   chooseNextGenreHint,
   drawTandaTarget,
+  listNeighbourGenres,
+  shouldHoldCurrentGenre,
   type TandaSize,
   type TandaStatus
 } from './pulso/tandaPlanner';
@@ -21,6 +23,7 @@ export interface QueueRequestInfo {
   requestId: string;
   table: string;
   guest: string;
+  urgent?: boolean;
 }
 
 /** A request song that played this recently counts as a repeat. */
@@ -67,6 +70,8 @@ export interface AutomixOptions {
   tandaSize?: TandaSize;
   /** Optional planned transition duration (sec) used to coordinate outro trigger timing. */
   plannedTransitionSec?: number;
+  /** In Pulso mode, QR requests wait until the tanda closes unless 'urgent' is configured. */
+  qrPriority?: 'tanda-end' | 'urgent';
 }
 
 export interface AutomixTickContext {
@@ -180,6 +185,7 @@ export class QueueAndAutomixEngine {
   /** When each song (by id and by loose key) last went to a deck. */
   private lastPlayedAtById = new Map<string, number>();
   private lastPlayedAtByKey = new Map<string, number>();
+  private lastArtistAt = new Map<string, number>();
   /** Songs the DJ took out this session (not a dislike: just "not this one"). */
   private dismissedVideoIds = new Set<string>();
   private dismissedSongKeys = new Set<string>();
@@ -207,6 +213,7 @@ export class QueueAndAutomixEngine {
   private activeTandaSize: TandaSize = 'standard';
   private nextGenreHint: Genre | null = null;
   private pendingOutro = false;
+  private forcedTurn = false;
 
   hasPendingOutro(): boolean {
     return this.pendingOutro;
@@ -214,6 +221,31 @@ export class QueueAndAutomixEngine {
 
   clearPendingOutro(): void {
     this.pendingOutro = false;
+  }
+
+  /** Pulso shortcut: adds +2 songs to the current tanda without violating played <= target. */
+  holdCurrentGenre(extra = 2, nowMs = Date.now()): TandaStatus {
+    const run = currentRun(this.recentOnAir);
+    const add = Math.max(1, Math.floor(extra));
+    this.runTarget = Math.max(this.runTarget, run.length) + add;
+    this.forcedTurn = false;
+    return this.getPulsoStatus(nowMs).tanda;
+  }
+
+  /** Pulso shortcut: ends the current tanda now and advances/targets the immediate neighbour genre. */
+  forceNextTandaGenre(nowMs = Date.now()): TandaStatus {
+    const run = currentRun(this.recentOnAir);
+    const hour = new Date(nowMs).getHours();
+    const neighbours = listNeighbourGenres(run.genre, this.energyProfile, hour);
+    if (!this.nextGenreHint || this.nextGenreHint === run.genre) {
+      this.nextGenreHint = neighbours[0] ?? chooseNextGenreHint(run.genre, this.energyProfile, hour, this.random);
+    } else if (this.forcedTurn && neighbours.length > 1) {
+      const idx = neighbours.indexOf(this.nextGenreHint);
+      this.nextGenreHint = neighbours[(idx + 1) % neighbours.length];
+    }
+    this.runTarget = Math.max(1, run.length);
+    this.forcedTurn = true;
+    return this.getPulsoStatus(nowMs).tanda;
   }
 
   getPulsoStatus(nowMs = Date.now()): {
@@ -376,7 +408,20 @@ export class QueueAndAutomixEngine {
     return nowMs - at < windowMs ? 'played' : null;
   }
 
-  recordPlayed(videoId: string, title?: string, nowMs = Date.now()): void {
+  private recordArtistsPlayed(channel?: string, artists?: string[], nowMs = Date.now()): void {
+    if (!channel && !artists?.length) return;
+    for (const k of artistsOf({ channel: channel ?? '', artists })) {
+      this.lastArtistAt.set(k, nowMs);
+    }
+  }
+
+  recordPlayed(
+    videoId: string,
+    title?: string,
+    nowMs = Date.now(),
+    channel?: string,
+    artists?: string[]
+  ): void {
     if (videoId) {
       this.lastPlayedAtById.set(videoId, nowMs);
       this.playedVideoIds.add(videoId);
@@ -394,6 +439,7 @@ export class QueueAndAutomixEngine {
         if (videoId) this.titleKeys.set(videoId, key);
       }
     }
+    this.recordArtistsPlayed(channel, artists, nowMs);
   }
 
   /** The DJ removed this song from the queue or ejected it: never suggest it again this session. */
@@ -589,10 +635,12 @@ export class QueueAndAutomixEngine {
     const id = context.activeVideoId;
     if (!id || !context.activeTitle || this.recentOnAir[this.recentOnAir.length - 1]?.videoId === id) return;
     const before = currentRun(this.recentOnAir).genre;
-    const genre = genreOf({ title: context.activeTitle, channel: context.activeChannel ?? '' }, before);
+    const genre = genreOf({ title: context.activeTitle, channel: context.activeChannel ?? '' }, 'otros');
+    this.recordArtistsPlayed(context.activeChannel, undefined, nowMs);
+    this.forcedTurn = false;
     this.recentOnAir = [
       ...this.recentOnAir,
-      { videoId: id, title: context.activeTitle, channel: context.activeChannel ?? '', genre }
+      { videoId: id, title: context.activeTitle, channel: context.activeChannel ?? '', genre, playedAtMs: nowMs }
     ].slice(-MAX_ON_AIR);
     if (pulsoEnabled) {
       if (genre !== before) {
@@ -697,7 +745,9 @@ export class QueueAndAutomixEngine {
         insights,
         now: nowMs,
         pulsoEnabled,
-        ...(pulsoEnabled ? { energyProfile, targetNextGenre: this.nextGenreHint } : {})
+        ...(pulsoEnabled
+          ? { energyProfile, targetNextGenre: this.nextGenreHint, lastArtistAt: this.lastArtistAt }
+          : {})
       };
       let best = pickBest(base, this.radioPool, this.random) ?? pickBest({ ...base, relaxRun: true }, this.radioPool, this.random);
       const cycleDone = (this.radioMissCount + 1) % seeds.length === 0;
@@ -880,25 +930,34 @@ export class QueueAndAutomixEngine {
         while (safetyIterations < 6) {
           safetyIterations += 1;
           const offline = callbacks.isOffline?.() ?? false;
-          const findPlayable = (): QueueItem | undefined =>
+          const deferQrForTanda =
+            pulsoEnabled &&
+            !options.onlyRequests &&
+            options.qrPriority !== 'urgent' &&
+            shouldHoldCurrentGenre(this.recentOnAir, this.runTarget, false);
+          const findPlayable = (allowDeferredQr = false): QueueItem | undefined =>
             this.queue.find(
               (q) =>
                 q.status === 'pending' &&
                 (!options.onlyRequests || q.source === 'request') &&
+                (!deferQrForTanda || allowDeferredQr || q.source !== 'request' || Boolean(q.request?.urgent)) &&
                 (!offline || this.playsOffline(q.track, callbacks))
             );
-          let nextPending = findPlayable();
+          let nextPending = findPlayable(false);
 
           if (!nextPending && options.autoRadioEnabled && !options.onlyRequests) {
             await this.ensureAutoSuggestionQueued(context, options, callbacks, nowMs);
-            nextPending = findPlayable();
+            nextPending = findPlayable(false);
           }
 
           // Never let the music stop: offline with only YouTube songs waiting, or nothing left
-          // as the song ends -> a similar song from the library (or the cache) plays next.
+          // as the song ends -> play a deferred QR request or a backup song from the library (or cache).
           const songEnding =
             context.isActiveEnded || remainingSec <= Math.max(options.outroTriggerSec, staticPlannedSec) + 20;
           const waitingOnInternet = offline && this.queue.some((q) => q.status === 'pending');
+          if (!nextPending && deferQrForTanda) {
+            nextPending = findPlayable(true);
+          }
           if (!nextPending && !options.onlyRequests && (waitingOnInternet || songEnding)) {
             nextPending =
               this.queueFallback(context, callbacks, waitingOnInternet ? 'offline' : 'empty', offline) ?? undefined;
@@ -963,7 +1022,13 @@ export class QueueAndAutomixEngine {
         !this.transitionedForDeck[activeDeck]
       ) {
         if (loadedItem) {
-          this.recordPlayed(loadedItem.track.videoId, loadedItem.track.title);
+          this.recordPlayed(
+            loadedItem.track.videoId,
+            loadedItem.track.title,
+            nowMs,
+            loadedItem.track.channel,
+            loadedItem.track.artists
+          );
         }
         this.transitionedForDeck[activeDeck] = true;
         let started = true;

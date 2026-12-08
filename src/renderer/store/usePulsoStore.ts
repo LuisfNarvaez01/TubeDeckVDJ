@@ -7,6 +7,7 @@ const PULSO_SETTING_KEY = 'pulso.config';
 export type PulsoMaxCueInSec = 8 | 12 | 18;
 export type PulsoTransitionMode = 'smart' | 'smooth';
 export type PulsoTandaSize = TandaSize;
+export type PulsoQrPriority = 'tanda-end' | 'urgent';
 
 interface PersistedPulsoConfig {
   enabled: boolean;
@@ -16,6 +17,7 @@ interface PersistedPulsoConfig {
   smartOutroEnabled: boolean;
   transitionMode: PulsoTransitionMode;
   tandaSize: PulsoTandaSize;
+  qrPriority: PulsoQrPriority;
 }
 
 const VALID_PROFILES: EnergyProfile[] = ['auto', 'warmup', 'peak', 'closing'];
@@ -30,7 +32,8 @@ function sanitizeConfig(raw: unknown): PersistedPulsoConfig {
       maxCueInSec: 18,
       smartOutroEnabled: true,
       transitionMode: 'smart',
-      tandaSize: 'standard'
+      tandaSize: 'standard',
+      qrPriority: 'tanda-end'
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -45,6 +48,7 @@ function sanitizeConfig(raw: unknown): PersistedPulsoConfig {
   const smartOutroEnabled = typeof obj.smartOutroEnabled === 'boolean' ? obj.smartOutroEnabled : true;
   const transitionMode: PulsoTransitionMode = obj.transitionMode === 'smooth' ? 'smooth' : 'smart';
   const tandaSize: PulsoTandaSize = obj.tandaSize === 'short' ? 'short' : 'standard';
+  const qrPriority: PulsoQrPriority = obj.qrPriority === 'urgent' ? 'urgent' : 'tanda-end';
   return {
     enabled,
     energyProfile,
@@ -52,7 +56,8 @@ function sanitizeConfig(raw: unknown): PersistedPulsoConfig {
     maxCueInSec,
     smartOutroEnabled,
     transitionMode,
-    tandaSize
+    tandaSize,
+    qrPriority
   };
 }
 
@@ -60,6 +65,10 @@ interface PulsoStore extends PersistedPulsoConfig {
   tandaStatus: TandaStatus | null;
   lastTransitionLabel: string | null;
   operatorNote: string | null;
+  holdGenreNonce: number;
+  nextTandaNonce: number;
+  onHoldCurrentGenre: (() => void) | null;
+  onForceNextTandaGenre: (() => void) | null;
   loaded: boolean;
   load: () => Promise<void>;
   setEnabled: (enabled: boolean) => void;
@@ -69,9 +78,16 @@ interface PulsoStore extends PersistedPulsoConfig {
   setSmartOutroEnabled: (enabled: boolean) => void;
   setTransitionMode: (mode: PulsoTransitionMode) => void;
   setTandaSize: (size: PulsoTandaSize) => void;
+  setQrPriority: (priority: PulsoQrPriority) => void;
   setTandaStatus: (tanda: TandaStatus | null) => void;
   setLastTransitionLabel: (label: string | null) => void;
   setOperatorNote: (note: string | null) => void;
+  registerTandaHandlers: (handlers: {
+    holdCurrentGenre?: (() => void) | null;
+    forceNextTandaGenre?: (() => void) | null;
+  }) => void;
+  requestHoldCurrentGenre: () => void;
+  requestForceNextTandaGenre: () => void;
 }
 
 function pickPersisted(state: PersistedPulsoConfig): PersistedPulsoConfig {
@@ -82,7 +98,8 @@ function pickPersisted(state: PersistedPulsoConfig): PersistedPulsoConfig {
     maxCueInSec: state.maxCueInSec,
     smartOutroEnabled: state.smartOutroEnabled,
     transitionMode: state.transitionMode,
-    tandaSize: state.tandaSize
+    tandaSize: state.tandaSize,
+    qrPriority: state.qrPriority
   };
 }
 
@@ -98,9 +115,14 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
   smartOutroEnabled: true,
   transitionMode: 'smart',
   tandaSize: 'standard',
+  qrPriority: 'tanda-end',
   tandaStatus: null,
   lastTransitionLabel: null,
   operatorNote: null,
+  holdGenreNonce: 0,
+  nextTandaNonce: 0,
+  onHoldCurrentGenre: null,
+  onForceNextTandaGenre: null,
   loaded: false,
   load: async () => {
     const res = await window.tubedeckAPI?.getSetting?.<unknown>(PULSO_SETTING_KEY, {});
@@ -135,7 +157,17 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
     set({ tandaSize });
     persistPulso(get());
   },
-  setTandaStatus: (tandaStatus) => {
+  setQrPriority: (qrPriority) => {
+    set({ qrPriority });
+    persistPulso(get());
+  },
+  setTandaStatus: (rawStatus) => {
+    const tandaStatus = rawStatus
+      ? {
+          ...rawStatus,
+          playedInTanda: Math.min(rawStatus.playedInTanda, Math.max(1, rawStatus.targetInTanda))
+        }
+      : null;
     const cur = get().tandaStatus;
     if (
       cur &&
@@ -157,5 +189,43 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
   setOperatorNote: (operatorNote) => {
     if (get().operatorNote === operatorNote) return;
     set({ operatorNote });
+  },
+  registerTandaHandlers: ({ holdCurrentGenre, forceNextTandaGenre }) => {
+    set({
+      onHoldCurrentGenre: holdCurrentGenre ?? null,
+      onForceNextTandaGenre: forceNextTandaGenre ?? null
+    });
+  },
+  requestHoldCurrentGenre: () => {
+    const { onHoldCurrentGenre, tandaStatus, holdGenreNonce } = get();
+    set({ holdGenreNonce: holdGenreNonce + 1 });
+    if (onHoldCurrentGenre) {
+      onHoldCurrentGenre();
+      return;
+    }
+    if (tandaStatus) {
+      set({
+        tandaStatus: {
+          ...tandaStatus,
+          targetInTanda: tandaStatus.targetInTanda + 2
+        }
+      });
+    }
+  },
+  requestForceNextTandaGenre: () => {
+    const { onForceNextTandaGenre, tandaStatus, nextTandaNonce } = get();
+    set({ nextTandaNonce: nextTandaNonce + 1 });
+    if (onForceNextTandaGenre) {
+      onForceNextTandaGenre();
+      return;
+    }
+    if (tandaStatus) {
+      set({
+        tandaStatus: {
+          ...tandaStatus,
+          targetInTanda: Math.max(1, tandaStatus.playedInTanda)
+        }
+      });
+    }
   }
 }));

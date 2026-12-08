@@ -23,6 +23,8 @@ export const GENRE_ENERGY: Record<Genre, number> = {
   merengue: 4,
   reggaeton: 4,
   champeta: 5,
+  'rap-hiphop': 3,
+  cumbia: 4,
   electronica: 5,
   otros: 3
 };

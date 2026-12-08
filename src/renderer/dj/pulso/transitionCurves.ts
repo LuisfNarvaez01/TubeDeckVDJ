@@ -53,6 +53,10 @@ export function releasePulsoDspOwnership(state: PulsoDspOwnership, manual: boole
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 const LOW_CUT_DB = -20;
+const REG_LOW_CUT_DB = -24;
+const REG_SWAP_START = 0.45;
+const REG_SWAP_END = 0.55;
+const REG_OUT_FILTER_MAX = 0.35;
 const EQ_SWAP_START = 0.35;
 const EQ_SWAP_END = 0.65;
 const ECHO_FADE_START = 0.45;
@@ -67,6 +71,36 @@ export function evaluatePulsoTransitionCurve(
 ): PulsoTransitionCurveFrame {
   const p = clamp01(progress);
   const smooth = p * p * (3 - 2 * p);
+
+  if (strategy === 'reg-bass-swap') {
+    let outLowDb = 0;
+    let inLowDb = REG_LOW_CUT_DB;
+    if (p >= REG_SWAP_END) {
+      outLowDb = REG_LOW_CUT_DB;
+      inLowDb = 0;
+    } else if (p > REG_SWAP_START) {
+      const swap = (p - REG_SWAP_START) / (REG_SWAP_END - REG_SWAP_START);
+      outLowDb = REG_LOW_CUT_DB * swap;
+      inLowDb = REG_LOW_CUT_DB * (1 - swap);
+    }
+    return {
+      crossfader: smooth,
+      outLowDb,
+      inLowDb,
+      outFilter: Number((REG_OUT_FILTER_MAX * smooth).toFixed(4)),
+      outEchoWet: 0
+    };
+  }
+
+  if (strategy === 'clean-outro') {
+    return {
+      crossfader: smooth,
+      outLowDb: 0,
+      inLowDb: 0,
+      outFilter: 0,
+      outEchoWet: 0
+    };
+  }
 
   if (strategy === 'eq-swap') {
     let outLowDb = 0;
@@ -208,10 +242,10 @@ export function releasePulsoControlForManualEdit(
   restorePulsoDeckSnapshot(dsp, otherDeck, snapshots?.[otherDeck]);
 
   const touchedSnap = snapshots?.[touchedDeck];
-  if (touchedControl !== 'eq' && strategy === 'eq-swap') {
+  if (touchedControl !== 'eq' && (strategy === 'eq-swap' || strategy === 'reg-bass-swap')) {
     dsp.setEq(touchedDeck, 'low', touchedSnap ? touchedSnap.eq.low : 0);
   }
-  if (touchedControl !== 'filter' && strategy === 'filter-sweep') {
+  if (touchedControl !== 'filter' && (strategy === 'filter-sweep' || strategy === 'reg-bass-swap')) {
     dsp.setColorFilter(touchedDeck, touchedSnap ? touchedSnap.colorFilter : 0);
   }
   if (touchedControl !== 'echo' && strategy === 'echo-cut') {

@@ -35,6 +35,8 @@ const ALL_GENRES: Genre[] = [
   'electronica',
   'regional-mx',
   'champeta',
+  'rap-hiphop',
+  'cumbia',
   'otros'
 ];
 
@@ -196,40 +198,174 @@ describe('Pulso energyCurve, tandaPlanner, ExternalHistoryInsight & 3.8 parity',
     expect(boosted.score).toBeGreaterThan(plain.score);
   });
 
-  it('gives QR requests immediate priority over Pulso tandas', async () => {
+  it('gives urgent QR requests immediate priority and defers standard QR requests until tanda closes', async () => {
     const engine = new QueueAndAutomixEngine();
+    engine.random = () => 0.99; // tanda target 4
     const requestTrack = yt(50, 'Balada Pedida', 'Luis Miguel');
     const radioTrack = yt(51, 'Salsa Radio', 'Grupo Niche');
     engine.enqueue(radioTrack, 'youtube-radio');
     engine.enqueue(requestTrack, 'request', { requestId: 'r1', table: 'Mesa 3', guest: 'Ana' });
 
     const loadDeck = vi.fn(async () => {});
-    await engine.tick(
-      {
-        activeDeck: 'A',
-        activeVideoId: 'vid00000001',
-        otherDeckVideoId: null,
-        elapsedSec: 10,
-        remainingSec: 25,
-        isActivePlaying: true,
-        isActiveEnded: false,
-        activeTitle: 'Vivir Mi Vida',
-        activeChannel: 'Marc Anthony'
-      },
-      {
-        enabled: true,
-        preloadLeadSec: 30,
-        crossfadeDurationSec: 8,
-        outroTriggerSec: 8,
-        autoRadioEnabled: true,
-        fadeType: 'smart-crossfade',
-        pulsoEnabled: true,
-        energyProfile: 'peak'
-      },
-      { loadDeck, startTransition: vi.fn(async () => {}), onTrackSkipped: vi.fn() }
-    );
+    const tickCtx = {
+      activeDeck: 'A' as const,
+      activeVideoId: 'vid00000001',
+      otherDeckVideoId: null,
+      elapsedSec: 10,
+      remainingSec: 25,
+      isActivePlaying: true,
+      isActiveEnded: false,
+      activeTitle: 'Vivir Mi Vida',
+      activeChannel: 'Marc Anthony'
+    };
+    const pulsoOpts: AutomixOptions = {
+      enabled: true,
+      preloadLeadSec: 30,
+      crossfadeDurationSec: 8,
+      outroTriggerSec: 8,
+      autoRadioEnabled: true,
+      fadeType: 'smart-crossfade',
+      pulsoEnabled: true,
+      energyProfile: 'peak'
+    };
 
-    expect(loadDeck).toHaveBeenCalledWith('B', requestTrack);
+    // Tanda open (1/4): non-urgent QR waits while radioTrack continues tanda
+    await engine.tick(tickCtx, pulsoOpts, { loadDeck, startTransition: vi.fn(async () => {}), onTrackSkipped: vi.fn() });
+    expect(loadDeck).toHaveBeenCalledWith('B', radioTrack);
+
+    // Urgent QR option plays immediately
+    const engineUrgent = new QueueAndAutomixEngine();
+    engineUrgent.enqueue(radioTrack, 'youtube-radio');
+    engineUrgent.enqueue(requestTrack, 'request', { requestId: 'r2', table: 'Mesa 4', guest: 'Luis', urgent: true });
+    const loadUrgent = vi.fn(async () => {});
+    await engineUrgent.tick(tickCtx, pulsoOpts, { loadDeck: loadUrgent, startTransition: vi.fn(async () => {}), onTrackSkipped: vi.fn() });
+    expect(loadUrgent).toHaveBeenCalledWith('B', requestTrack);
+  });
+});
+
+describe('Pulso 3.9.1 DJ rules: no 4/3, 45 min artist gap, and shortcuts', () => {
+  it('never reports playedInTanda > targetInTanda (fin del 4/3) and forces neighbour turn at cap', () => {
+    const fourSalsas: PlayedRef[] = [1, 2, 3, 4].map((n) => ({
+      videoId: `vid0000000${n}`,
+      title: `Salsa ${n}`,
+      channel: `Artista ${n}`,
+      genre: 'salsa'
+    }));
+    const status = buildTandaStatus(fourSalsas, 3, 'peak', 23, 'merengue', 'standard');
+    expect(status.playedInTanda).toBe(3);
+    expect(status.targetInTanda).toBe(3);
+    expect(status.playedInTanda).toBeLessThanOrEqual(status.targetInTanda);
+
+    // At tanda cap, Pulso rejects same-genre candidate and prefers neighbour
+    const sameGenre = scoreCandidate(
+      {
+        recent: fourSalsas.slice(0, 3),
+        runTarget: 3,
+        lastPlayedAt: new Map(),
+        insights: { knownVideoIds: [], affinity: {} },
+        now: 1_000_000_000,
+        pulsoEnabled: true,
+        energyProfile: 'peak',
+        targetNextGenre: 'merengue'
+      },
+      yt(10, 'La Rebelión', 'Joe Arroyo', { viewsText: '5 M de vistas' })
+    );
+    expect(sameGenre.accepted).toBe(false);
+    expect(sameGenre.reason).toBe('toca girar de género');
+
+    const neighbour = scoreCandidate(
+      {
+        recent: fourSalsas.slice(0, 3),
+        runTarget: 3,
+        lastPlayedAt: new Map(),
+        insights: { knownVideoIds: [], affinity: {} },
+        now: 1_000_000_000,
+        pulsoEnabled: true,
+        energyProfile: 'peak',
+        targetNextGenre: 'merengue'
+      },
+      yt(11, 'Suavemente', 'Elvis Crespo', { viewsText: '5 M de vistas' })
+    );
+    expect(neighbour.accepted).toBe(true);
+  });
+
+  it('prevents repeating an artist within 45 min in Pulso', () => {
+    const now = 2_000_000_000;
+    const recent: PlayedRef[] = [
+      { videoId: 'vid00000001', title: 'Salsa 1', channel: 'Grupo Niche', genre: 'salsa' },
+      { videoId: 'vid00000002', title: 'Salsa 2', channel: 'Joe Arroyo', genre: 'salsa' },
+      { videoId: 'vid00000003', title: 'Salsa 3', channel: 'La 33', genre: 'salsa' },
+      { videoId: 'vid00000004', title: 'Salsa 4', channel: 'Guayacán', genre: 'salsa' },
+      { videoId: 'vid00000005', title: 'Salsa 5', channel: 'Fruko', genre: 'salsa' }
+    ];
+    const recentArtist = new Map([['marc anthony', now - 20 * 60_000]]);
+    const blocked = scoreCandidate(
+      {
+        recent,
+        runTarget: 6,
+        lastPlayedAt: new Map(),
+        lastArtistAt: recentArtist,
+        insights: { knownVideoIds: [], affinity: {} },
+        now,
+        pulsoEnabled: true
+      },
+      yt(20, 'Valió La Pena', 'Marc Anthony', { viewsText: '5 M de vistas' })
+    );
+    expect(blocked.accepted).toBe(false);
+    expect(blocked.reason).toContain('45 min');
+
+    const oldArtist = new Map([['marc anthony', now - 46 * 60_000]]);
+    const allowed = scoreCandidate(
+      {
+        recent,
+        runTarget: 6,
+        lastPlayedAt: new Map(),
+        lastArtistAt: oldArtist,
+        insights: { knownVideoIds: [], affinity: {} },
+        now,
+        pulsoEnabled: true
+      },
+      yt(20, 'Valió La Pena', 'Marc Anthony', { viewsText: '5 M de vistas' })
+    );
+    expect(allowed.accepted).toBe(true);
+  });
+
+  it('supports holdCurrentGenre (+2 without breaking played <= target) and forceNextTandaGenre', async () => {
+    const engine = new QueueAndAutomixEngine();
+    engine.random = () => 0; // draws target 2
+    const cbs = { loadDeck: vi.fn(async () => {}), startTransition: vi.fn(async () => {}), onTrackSkipped: vi.fn() };
+    const opts: AutomixOptions = {
+      enabled: true,
+      preloadLeadSec: 30,
+      crossfadeDurationSec: 8,
+      outroTriggerSec: 8,
+      autoRadioEnabled: false,
+      fadeType: 'smart-crossfade',
+      pulsoEnabled: true,
+      tandaSize: 'standard'
+    };
+    const base = {
+      activeDeck: 'A' as const,
+      otherDeckVideoId: null,
+      elapsedSec: 10,
+      remainingSec: 120,
+      isActivePlaying: true,
+      isActiveEnded: false
+    };
+    await engine.tick({ ...base, activeVideoId: 's1', activeTitle: 'Vivir Mi Vida', activeChannel: 'Marc Anthony' }, opts, cbs);
+    await engine.tick({ ...base, activeVideoId: 's2', activeTitle: 'Cali Pachanguero', activeChannel: 'Grupo Niche' }, opts, cbs);
+    expect(engine.getPulsoStatus().tanda.playedInTanda).toBe(2);
+    expect(engine.getPulsoStatus().tanda.targetInTanda).toBe(2);
+
+    const held = engine.holdCurrentGenre();
+    expect(held.playedInTanda).toBe(2);
+    expect(held.targetInTanda).toBe(4);
+    expect(held.playedInTanda).toBeLessThanOrEqual(held.targetInTanda);
+
+    const forced = engine.forceNextTandaGenre();
+    expect(forced.playedInTanda).toBeLessThanOrEqual(forced.targetInTanda);
+    expect(forced.nextGenreHint).not.toBeNull();
+    expect(isNeighbour('salsa', forced.nextGenreHint!)).toBe(true);
   });
 });
 
