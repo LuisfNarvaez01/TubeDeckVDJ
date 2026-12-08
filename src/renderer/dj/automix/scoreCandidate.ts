@@ -1,6 +1,8 @@
+import { harmonicMatch } from '../../../shared/camelot';
 import { looseSongKey } from '../../../shared/songIdentity';
 import type { AutomixInsights, YouTubeTrack } from '../../../shared/types';
 import { energyFitScore, type EnergyProfile } from '../pulso/energyCurve';
+import { normalizedBpmDiffRatio } from '../pulso/transitionPlanner';
 import { genreOf, isNeighbour, type Genre } from './genreOf';
 import { MIN_VIEWS, isOfficial, passesQuality } from './qualityFilter';
 import { parseViews } from './parseViews';
@@ -42,12 +44,19 @@ export interface ScoreContext {
   now: number;
   /** True after the pool came back empty once: the run length rule is waived. */
   relaxRun?: boolean;
+  /** True only after genre-bridge search also yielded zero scheduled matches. */
+  relaxSchedule?: boolean;
   /** After a full cycle of radio seeds found nothing: the "same artist lately" rule is waived (quality and neighbour genre are not). */
   relaxArtist?: boolean;
   /** When true, enables Pulso energy curve, A->B transition bonus and 2 h anti-repeat. False = exact 3.8 parity. */
   pulsoEnabled?: boolean;
   energyProfile?: EnergyProfile;
   targetNextGenre?: Genre | null;
+  /** Optional schedule-enforced genre allowlist for the active Pulso time slot. */
+  allowedGenres?: Genre[] | null;
+  /** Active on-air deck BPM and Camelot key for smooth Pulso progression. */
+  activeBpm?: number | null;
+  activeMusicalKey?: string | null;
 }
 
 export interface Scored {
@@ -139,12 +148,38 @@ export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
     }
   }
 
+  const allowedSet =
+    usePulso && !ctx.relaxSchedule && ctx.allowedGenres && ctx.allowedGenres.length > 0
+      ? new Set(ctx.allowedGenres)
+      : null;
+
+  if (allowedSet && genre !== 'otros' && !allowedSet.has(genre)) {
+    return no('fuera de horario');
+  }
+
   if (ctx.recent.length > 0) {
-    if (!isNeighbour(run.genre, genre)) return no('género lejano');
-    if (genre !== run.genre && run.genre !== 'otros' && genre !== 'otros' && !ctx.relaxRun && run.length < ctx.runTarget) {
+    const scheduleAllowsJump = Boolean(allowedSet && allowedSet.has(genre));
+    if (!scheduleAllowsJump && !isNeighbour(run.genre, genre)) return no('género lejano');
+    const holdingAllowedRun = !allowedSet || allowedSet.has(run.genre);
+    if (
+      holdingAllowedRun &&
+      genre !== run.genre &&
+      run.genre !== 'otros' &&
+      genre !== 'otros' &&
+      !ctx.relaxRun &&
+      run.length < ctx.runTarget
+    ) {
       return no('aún no toca girar');
     }
-    if (usePulso && !ctx.relaxRun && run.genre !== 'otros' && run.length >= ctx.runTarget && genre === run.genre) {
+    const singleScheduledGenre = Boolean(allowedSet && allowedSet.size === 1 && allowedSet.has(genre));
+    if (
+      usePulso &&
+      !ctx.relaxRun &&
+      !singleScheduledGenre &&
+      run.genre !== 'otros' &&
+      run.length >= ctx.runTarget &&
+      genre === run.genre
+    ) {
       return no('toca girar de género');
     }
   }
@@ -187,8 +222,22 @@ export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
       }
     }
     score += energyFitScore(genre, ctx.energyProfile ?? 'auto', new Date(ctx.now).getHours());
-    if (ctx.recent.length > 0 && run.length >= ctx.runTarget && ctx.targetNextGenre && genre === ctx.targetNextGenre) {
+    if (allowedSet) {
+      if (allowedSet.has(genre)) score += 0.25;
+      if (ctx.targetNextGenre && genre === ctx.targetNextGenre) score += 0.15;
+    } else if (ctx.recent.length > 0 && run.length >= ctx.runTarget && ctx.targetNextGenre && genre === ctx.targetNextGenre) {
       score += 0.15;
+    }
+    if (ctx.activeMusicalKey && track.musicalKey) {
+      const hm = harmonicMatch(ctx.activeMusicalKey, track.musicalKey);
+      if (hm === 'same' || hm === 'compatible') score += 0.1;
+      else if (hm === 'energy') score += 0.05;
+      else if (hm === 'clash') score -= 0.05;
+    }
+    if (ctx.activeBpm && track.bpm) {
+      const diff = normalizedBpmDiffRatio(ctx.activeBpm, track.bpm);
+      if (diff <= 0.08) score += 0.08;
+      else if (diff > 0.22 && genre === run.genre) score -= 0.08;
     }
   }
 

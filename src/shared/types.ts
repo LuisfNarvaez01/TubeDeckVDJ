@@ -26,6 +26,9 @@ export interface YouTubeTrack {
   recommendReason?: string;
   /** Official upload (YouTube Music song or verified artist channel). Used by the Automix quality filter. */
   official?: boolean;
+  /** Optional tempo & Camelot key metadata used by harmonic/BPM Pulso scoring. */
+  bpm?: number | null;
+  musicalKey?: string | null;
 }
 
 /** What the Automix learns from this venue: the same weekday/hour, songs ever played, and taste. */

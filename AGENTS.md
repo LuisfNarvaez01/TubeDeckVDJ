@@ -23,7 +23,7 @@
 - **Cuenta y licencia:** se entra con la cuenta de Lantify (usuario o correo y contraseña). La licencia es un JWS Ed25519. El plan `proyecta` es solo Proyecta; los demás planes son del POS.
 - **Usuario:** Luis, en Colombia. Todo texto visible va en **español de Colombia**, corto y claro.
 - **Publicación:** repo GitHub `LuisfNarvaez01/TubeDeckVDJ`, instalador `Proyecta-Setup-X.Y.Z.exe` con autoactualización (`electron-updater`).
-- **Versión actual:** **3.9.1** (8 dic 2026).
+- **Versión actual:** **3.9.2** (8 dic 2026).
 
 ## 3. Stack
 
@@ -143,6 +143,13 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 ## 9. Bitácora (la más reciente arriba)
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-08 · Antigravity · Proyecta 3.9.2 · publicación
+- **Calidad de audio Master vs PFL:** en `AudioDspEngine.ts` el limitador Master pasó a techo transparente (`threshold: -0.3`, `ratio: 4`, `knee: 6`, `attack: 0.006`, `release: 0.25`) y los filtros neutros (`colorFilter === 0`, `keyShift === 0`) usan `peaking` con `gain: 0` (ganancia unitaria sin desfase en vez de `allpass`); en `useMixerStore.ts` `autoGainEnabled` arranca apagado (`false`) y en `App.tsx` usa curva suave (`[0.82, 1.25]`) cuando se activa, además de resincronizar EQ/filtro/eco al cargar pista o apagar Pulso; `reg-bass-swap` suavizado en `transitionCurves.ts` (`-18 dB`, filtro máx. `0.22`).
+- **Horarios de géneros en Modo Pulso:** creado `src/renderer/dj/pulso/schedulePlanner.ts` con franjas por hora (soporte de cruce de medianoche, ej. `22:00` a `02:00`, preset de 3 horarios de bar, rotación entre 2+ géneros o permanencia en 1), persistencia `scheduleSlots` en `usePulsoStore.ts`, UI completa en `PulsoSettings.tsx` (`Horarios y géneros`) y badge en vivo en `PulsoControl.tsx`.
+- **Mejoras del motor Pulso:** `scoreCandidate.ts`, `QueueAndAutomixEngine.ts` y `App.tsx` aplican los géneros del horario activo, permiten saltos directos entre géneros dentro del horario, suman afinidad armónica Camelot y progresión suave de BPM (con normalización mitad/doble), y usan `searchGenreTracks` (`searchYouTube`) como puente si la radio de YouTube no trae canciones del género programado.
+- **Sin pendiente para Lantify:** no cambió `docs/integraciones/lantify-musica.md` ni `localRequestPage.ts`.
+- **Probar en la cabina:** comparar salida Master vs PFL con bajos pesados en parlantes reales, y validar cambio automático entre franjas horarias con 1 y 2+ géneros.
 
 ### 2026-12-08 · Antigravity · Proyecta 3.9.1 · publicación
 - Spec aprobado con ajustes de Claude Opus (`docs/superpowers/specs/2026-12-08-proyecta-3-9-1-design.md`) e implementado en 3 worktrees paralelos (`B1`, `B2`, `B3`) integrados en `main` junto con la medición real de `dtSec` y ancla de beat en `App.tsx` (`2f7138b`).

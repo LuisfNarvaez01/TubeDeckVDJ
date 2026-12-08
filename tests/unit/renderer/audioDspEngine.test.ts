@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { AudioDspEngine } from '../../../src/renderer/audio/AudioDspEngine';
+import { useMixerStore } from '../../../src/renderer/store/useMixerStore';
 
 function createMockAudioContext(): AudioContext {
   const makeParam = (initial = 0) => ({
@@ -126,6 +127,40 @@ describe('AudioDspEngine', () => {
     expect(() => dsp.triggerSample('airhorn', 0.8)).not.toThrow();
     expect(dsp.readDeckFrequencyBands('A')).toEqual({ low: 0, mid: 0, high: 0 });
 
+    await dsp.dispose();
+  });
+
+  it('uses a transparent safety limiter, unity neutral filters, and autoGain off by default', async () => {
+    const mockCtx = createMockAudioContext();
+    const dsp = new AudioDspEngine(() => mockCtx);
+    await dsp.init();
+
+    const limiter = (mockCtx.createDynamicsCompressor as ReturnType<typeof vi.fn>).mock.results[0]
+      .value as {
+      threshold: { value: number };
+      ratio: { value: number };
+      knee: { value: number };
+      attack: { value: number };
+      release: { value: number };
+    };
+    expect(limiter.threshold.value).toBe(-0.3);
+    expect(limiter.ratio.value).toBe(4);
+    expect(limiter.knee.value).toBe(6);
+    expect(limiter.attack.value).toBe(0.006);
+    expect(limiter.release.value).toBe(0.25);
+
+    const biquads = (mockCtx.createBiquadFilter as ReturnType<typeof vi.fn>).mock.results.map(
+      (r) => r.value as { type: string; gain: { value: number } }
+    );
+    expect(biquads.every((b) => b.type !== 'allpass' && b.gain.value === 0)).toBe(true);
+
+    dsp.setColorFilter('A', 0);
+    expect(dsp.getColorFilterMode('A')).toBe('allpass');
+    dsp.setKeyShift('A', 2);
+    dsp.setKeyShift('A', 0);
+    expect(dsp.getKeyShift('A')).toBe(0);
+
+    expect(useMixerStore.getState().autoGainEnabled).toBe(false);
     await dsp.dispose();
   });
 });

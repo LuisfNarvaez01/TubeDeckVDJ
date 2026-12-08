@@ -119,6 +119,7 @@ import {
   type SilenceTrimState
 } from './dj/pulso/silenceTrim';
 import { evaluatePulsoTransitionCurve, hasPulsoManualMixerEdit, capturePulsoDeckSnapshot, restorePulsoDeckSnapshot, releasePulsoDspOwnership, type PulsoDeckSnapshot } from './dj/pulso/transitionCurves';
+import { GENRE_SEARCH_QUERIES } from './dj/pulso/schedulePlanner';
 import { bpmConfidenceForEstimate, planPulsoTransition, type PulsoTransitionStrategy } from './dj/pulso/transitionPlanner';
 import { useDeckStore } from './store/useDeckStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -535,7 +536,7 @@ export function App(): ReactElement {
   const energySamplesRef = useRef<Record<DeckId, number[]>>({ A: [], B: [] });
   const energySampleTimesRef = useRef<Record<DeckId, number[]>>({ A: [], B: [] });
   const liveRgbRef = useRef<Record<DeckId, RgbWaveSample[]>>({ A: [], B: [] });
-  const autoGainEmaRef = useRef<Record<DeckId, number>>({ A: 0.42, B: 0.42 });
+  const autoGainEmaRef = useRef<Record<DeckId, number>>({ A: 0.56, B: 0.56 });
   const brakeTimersRef = useRef<Record<DeckId, number | null>>({ A: null, B: null });
   const queueEngineRef = useRef(new QueueAndAutomixEngine());
   // Guests' song requests (Lantify POS table QR or Proyecta's own QR): approve → queue → PLAYING/PLAYED.
@@ -899,9 +900,30 @@ export function App(): ReactElement {
         usePulsoStore.getState().setTandaStatus(tanda);
       }
     });
+    const unsubPulso = usePulsoStore.subscribe((state, previous) => {
+      if (previous.enabled && !state.enabled) {
+        const dsp = dspRef.current;
+        resetActivePulsoTransitionDsp(dsp);
+        if (dsp) {
+          const mixerCh = useMixerStore.getState().channels;
+          const decksNow = useDeckStore.getState().decks;
+          (['A', 'B'] as const).forEach((d) => {
+            const ch = mixerCh[d];
+            for (const band of ['low', 'mid', 'high'] as const) {
+              dsp.setEq(d, band, ch.eq[band]);
+              dsp.setEqKill(d, band, ch.eqKill[band]);
+            }
+            dsp.setColorFilter(d, ch.colorFilter);
+            const echo = decksNow[d].audioFx.echo;
+            dsp.setDeckFx(d, 'echo', echo.enabled, echo.wet, decksNow[d].bpm, echo.beatDiv);
+          });
+        }
+      }
+    });
     return () => {
       unsubMixer();
       unsubDeck();
+      unsubPulso();
       usePulsoStore.getState().registerTandaHandlers({
         holdCurrentGenre: null,
         forceNextTandaGenre: null
@@ -1163,7 +1185,7 @@ export function App(): ReactElement {
       const loadStartedMs = Date.now();
       let degradedThisLoad = false;
       liveRgbRef.current[deck] = [];
-      autoGainEmaRef.current[deck] = 0.42;
+      autoGainEmaRef.current[deck] = 0.56;
 
       setDeckPatch(deck, {
         track,
@@ -1191,6 +1213,15 @@ export function App(): ReactElement {
       dsp.setDeckAutoGain(deck, 1);
       dsp.setKeyShift(deck, 0);
       void setDeckPitch(deck, 0);
+      // Sync channel EQ/filter/echo back to mixer/deck store so an interrupted transition cannot leave stuck cuts.
+      const deckMixer = useMixerStore.getState().channels[deck];
+      for (const band of ['low', 'mid', 'high'] as const) {
+        dsp.setEq(deck, band, deckMixer.eq[band]);
+        dsp.setEqKill(deck, band, deckMixer.eqKill[band]);
+      }
+      dsp.setColorFilter(deck, deckMixer.colorFilter);
+      const deckEcho = useDeckStore.getState().decks[deck].audioFx.echo;
+      dsp.setDeckFx(deck, 'echo', deckEcho.enabled, deckEcho.wet, null, deckEcho.beatDiv);
 
       const isLocal = track.source === 'local' && Boolean(track.localFilePath) && Boolean(window.tubedeckAPI.resolveLocalFile);
       const resolve = () =>
@@ -1545,9 +1576,9 @@ export function App(): ReactElement {
               if (stMixer.autoGainEnabled) {
                 const vu = dsp.readVuLevel(id);
                 if (vu > 0.03) {
-                  const ema = autoGainEmaRef.current[id] * 0.94 + vu * 0.06;
+                  const ema = autoGainEmaRef.current[id] * 0.97 + vu * 0.03;
                   autoGainEmaRef.current[id] = ema;
-                  const targetGain = Math.min(1.65, Math.max(0.65, 0.42 / Math.max(0.18, ema)));
+                  const targetGain = Math.min(1.25, Math.max(0.82, 0.56 / Math.max(0.24, ema)));
                   dsp.setDeckAutoGain(id, targetGain);
                   const db = Number((20 * Math.log10(targetGain)).toFixed(1));
                   const prevDb = useDeckStore.getState().decks[id].autoGainDb;
@@ -1965,6 +1996,8 @@ export function App(): ReactElement {
                   isTransitioning,
                   activeTitle: deckState.track.title,
                   activeChannel: deckState.track.channel,
+                  activeBpm: deckState.bpm,
+                  activeMusicalKey: deckState.musicalKey,
                   forceOutro
                 },
                 {
@@ -1980,6 +2013,7 @@ export function App(): ReactElement {
                   pulsoEnabled: pulsoSt.enabled,
                   energyProfile: pulsoSt.energyProfile,
                   tandaSize: pulsoSt.tandaSize,
+                  scheduleSlots: pulsoSt.scheduleSlots,
                   plannedTransitionSec: pulsoSt.enabled ? planDeckTransition(activeDeck, otherDeck).durationSec : undefined
                 },
                 {
@@ -2059,16 +2093,27 @@ export function App(): ReactElement {
                       .getState()
                       .setAutomixStatusNote(`Radio YT sugirió "${track.title}"`);
                     useLibraryStore.getState().setQueue(queueEngineRef.current.getQueue());
+                  },
+                  searchGenreTracks: async (genre, excludeIds) => {
+                    if (genre === 'otros') return [];
+                    const query = GENRE_SEARCH_QUERIES[genre] ?? `${genre} exitos oficial`;
+                    const res = await window.tubedeckAPI?.searchYouTube?.(query);
+                    if (!res?.success) return [];
+                    const excluded = new Set(excludeIds);
+                    return res.data.items.filter((t) => !excluded.has(t.videoId));
                   }
                 }
               )
               .then(() => {
                 useLibraryStore.getState().setQueue(queueEngineRef.current.getQueue());
                 const p = usePulsoStore.getState();
-                p.setTandaStatus(p.enabled ? queueEngineRef.current.getPulsoStatus().tanda : null);
+                const status = queueEngineRef.current.getPulsoStatus();
+                p.setTandaStatus(p.enabled ? status.tanda : null);
+                p.setActiveScheduleLabel(p.enabled ? status.activeScheduleSlot?.label ?? null : null);
               });
-          } else if (pulsoSt.tandaStatus) {
+          } else if (pulsoSt.tandaStatus || pulsoSt.activeScheduleLabel) {
             pulsoSt.setTandaStatus(null);
+            pulsoSt.setActiveScheduleLabel(null);
           }
         }
       }

@@ -2,28 +2,12 @@ import { useRef, type KeyboardEvent, type ReactElement } from 'react';
 import { Activity, Plus, SkipForward } from 'lucide-react';
 import type { Genre } from '../dj/automix/genreOf';
 import { ENERGY_PROFILE_LABEL, type EnergyProfile } from '../dj/pulso/energyCurve';
+import { GENRE_LABELS } from '../dj/pulso/schedulePlanner';
 import { usePulsoStore } from '../store/usePulsoStore';
 
 const PROFILES: EnergyProfile[] = ['auto', 'warmup', 'peak', 'closing'];
 
-const GENRE_DISPLAY: Record<Genre, string> = {
-  reggaeton: 'Reggaetón',
-  'pop-latino': 'Pop Latino',
-  salsa: 'Salsa',
-  merengue: 'Merengue',
-  bachata: 'Bachata',
-  vallenato: 'Vallenato',
-  popular: 'Popular',
-  balada: 'Balada',
-  'rock-es': 'Rock',
-  'pop-anglo': 'Pop Anglo',
-  electronica: 'Electrónica',
-  'regional-mx': 'Regional',
-  champeta: 'Champeta',
-  'rap-hiphop': 'Rap / Hip-Hop',
-  cumbia: 'Cumbia',
-  otros: 'Mix'
-};
+const GENRE_DISPLAY: Record<Genre, string> = GENRE_LABELS;
 
 interface PulsoControlProps {
   compact?: boolean;
@@ -36,6 +20,7 @@ export function PulsoControl({ compact = false, onHoldGenre, onNextTanda }: Puls
   const enabled = usePulsoStore((s) => s.enabled);
   const energyProfile = usePulsoStore((s) => s.energyProfile);
   const tandaStatus = usePulsoStore((s) => s.tandaStatus);
+  const activeScheduleLabel = usePulsoStore((s) => s.activeScheduleLabel);
   const operatorNote = usePulsoStore((s) => s.operatorNote);
   const lastTransitionLabel = usePulsoStore((s) => s.lastTransitionLabel);
   const setEnabled = usePulsoStore((s) => s.setEnabled);
@@ -153,6 +138,7 @@ export function PulsoControl({ compact = false, onHoldGenre, onNextTanda }: Puls
               ) : (
                 ' · Escuchando mezcla'
               )}
+              {activeScheduleLabel ? ` · Horario ${activeScheduleLabel}` : ''}
               {operatorNote ? ` · ${operatorNote}` : lastTransitionLabel ? ` · Mezcla ${lastTransitionLabel}` : ''}
             </span>
           </div>

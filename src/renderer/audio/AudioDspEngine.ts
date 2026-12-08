@@ -179,11 +179,11 @@ export class AudioDspEngine {
       this.masterBusSum = ctx.createGain();
       this.masterGainNode = ctx.createGain();
       this.masterLimiter = ctx.createDynamicsCompressor();
-      this.masterLimiter.threshold.value = -1;
-      this.masterLimiter.ratio.value = 20;
-      this.masterLimiter.attack.value = 0.001;
-      this.masterLimiter.release.value = 0.1;
-      this.masterLimiter.knee.value = 0;
+      this.masterLimiter.threshold.value = -0.3;
+      this.masterLimiter.ratio.value = 4;
+      this.masterLimiter.attack.value = 0.006;
+      this.masterLimiter.release.value = 0.25;
+      this.masterLimiter.knee.value = 6;
 
       this.masterAnalyser = ctx.createAnalyser();
       this.masterAnalyser.fftSize = 2048;
@@ -292,14 +292,16 @@ export class AudioDspEngine {
     eqHigh.gain.value = 0;
 
     const colorFilter = ctx.createBiquadFilter();
-    colorFilter.type = 'allpass';
+    colorFilter.type = 'peaking';
     colorFilter.frequency.value = 1000;
     colorFilter.Q.value = 1.5;
+    colorFilter.gain.value = 0;
 
     const keyShiftFilter = ctx.createBiquadFilter();
-    keyShiftFilter.type = 'allpass';
+    keyShiftFilter.type = 'peaking';
     keyShiftFilter.frequency.value = 1200;
     keyShiftFilter.Q.value = 0.7;
+    keyShiftFilter.gain.value = 0;
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
@@ -534,7 +536,7 @@ export class AudioDspEngine {
     const clamped = Math.max(-6, Math.min(6, Math.round(semitones)));
     d.keyShiftSemitones = clamped;
     if (clamped === 0) {
-      d.keyShiftFilter.type = 'allpass';
+      d.keyShiftFilter.type = 'peaking';
       d.keyShiftFilter.gain.value = 0;
       return;
     }
@@ -788,8 +790,9 @@ export class AudioDspEngine {
     const a = clamp(amount, -1, 1);
 
     if (Math.abs(a) < 0.02) {
-      d.colorFilter.type = 'allpass';
+      d.colorFilter.type = 'peaking';
       d.colorFilter.frequency.value = 1000;
+      d.colorFilter.gain.value = 0;
       d.colorFilterMode = 'allpass';
       return;
     }

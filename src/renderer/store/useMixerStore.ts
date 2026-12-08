@@ -54,7 +54,7 @@ export const useMixerStore = create<MixerStore>((set) => ({
   masterGain: 1,
   cueGain: 1,
   cueMix: 0,
-  autoGainEnabled: true,
+  autoGainEnabled: false,
   faderStart: false,
   autoFadeActive: false,
   autoFadeTarget: null,

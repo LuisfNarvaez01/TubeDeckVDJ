@@ -121,17 +121,17 @@ describe('Pulso transitionPlanner & transitionCurves', () => {
   it('evaluates reg-bass-swap, clean-outro, eq-swap, filter-sweep and echo-cut curves', () => {
     const regStart = evaluatePulsoTransitionCurve('reg-bass-swap', 0.1);
     expect(regStart.outLowDb).toBe(0);
-    expect(regStart.inLowDb).toBe(-24);
+    expect(regStart.inLowDb).toBe(-18);
     expect(regStart.outFilter).toBeGreaterThanOrEqual(0);
 
     const regMid = evaluatePulsoTransitionCurve('reg-bass-swap', 0.5);
-    expect(regMid.outLowDb).toBeCloseTo(-12, 4);
-    expect(regMid.inLowDb).toBeCloseTo(-12, 4);
+    expect(regMid.outLowDb).toBeCloseTo(-9, 4);
+    expect(regMid.inLowDb).toBeCloseTo(-9, 4);
 
     const regEnd = evaluatePulsoTransitionCurve('reg-bass-swap', 1);
-    expect(regEnd.outLowDb).toBe(-24);
+    expect(regEnd.outLowDb).toBe(-18);
     expect(regEnd.inLowDb).toBe(0);
-    expect(regEnd.outFilter).toBeCloseTo(0.35, 4);
+    expect(regEnd.outFilter).toBeCloseTo(0.22, 4);
 
     const clean = evaluatePulsoTransitionCurve('clean-outro', 0.5);
     expect(clean.crossfader).toBeCloseTo(0.5, 4);

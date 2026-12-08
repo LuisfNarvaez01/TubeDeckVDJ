@@ -53,10 +53,10 @@ export function releasePulsoDspOwnership(state: PulsoDspOwnership, manual: boole
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 const LOW_CUT_DB = -20;
-const REG_LOW_CUT_DB = -24;
+const REG_LOW_CUT_DB = -18;
 const REG_SWAP_START = 0.45;
 const REG_SWAP_END = 0.55;
-const REG_OUT_FILTER_MAX = 0.35;
+const REG_OUT_FILTER_MAX = 0.22;
 const EQ_SWAP_START = 0.35;
 const EQ_SWAP_END = 0.65;
 const ECHO_FADE_START = 0.45;

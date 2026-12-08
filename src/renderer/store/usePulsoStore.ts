@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { EnergyProfile } from '../dj/pulso/energyCurve';
+import { sanitizeScheduleSlots, type PulsoScheduleSlot } from '../dj/pulso/schedulePlanner';
 import type { TandaSize, TandaStatus } from '../dj/pulso/tandaPlanner';
 
 const PULSO_SETTING_KEY = 'pulso.config';
@@ -18,6 +19,7 @@ interface PersistedPulsoConfig {
   transitionMode: PulsoTransitionMode;
   tandaSize: PulsoTandaSize;
   qrPriority: PulsoQrPriority;
+  scheduleSlots: PulsoScheduleSlot[];
 }
 
 const VALID_PROFILES: EnergyProfile[] = ['auto', 'warmup', 'peak', 'closing'];
@@ -33,7 +35,8 @@ function sanitizeConfig(raw: unknown): PersistedPulsoConfig {
       smartOutroEnabled: true,
       transitionMode: 'smart',
       tandaSize: 'standard',
-      qrPriority: 'tanda-end'
+      qrPriority: 'tanda-end',
+      scheduleSlots: []
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -49,6 +52,7 @@ function sanitizeConfig(raw: unknown): PersistedPulsoConfig {
   const transitionMode: PulsoTransitionMode = obj.transitionMode === 'smooth' ? 'smooth' : 'smart';
   const tandaSize: PulsoTandaSize = obj.tandaSize === 'short' ? 'short' : 'standard';
   const qrPriority: PulsoQrPriority = obj.qrPriority === 'urgent' ? 'urgent' : 'tanda-end';
+  const scheduleSlots = sanitizeScheduleSlots(obj.scheduleSlots);
   return {
     enabled,
     energyProfile,
@@ -57,12 +61,14 @@ function sanitizeConfig(raw: unknown): PersistedPulsoConfig {
     smartOutroEnabled,
     transitionMode,
     tandaSize,
-    qrPriority
+    qrPriority,
+    scheduleSlots
   };
 }
 
 interface PulsoStore extends PersistedPulsoConfig {
   tandaStatus: TandaStatus | null;
+  activeScheduleLabel: string | null;
   lastTransitionLabel: string | null;
   operatorNote: string | null;
   holdGenreNonce: number;
@@ -79,7 +85,12 @@ interface PulsoStore extends PersistedPulsoConfig {
   setTransitionMode: (mode: PulsoTransitionMode) => void;
   setTandaSize: (size: PulsoTandaSize) => void;
   setQrPriority: (priority: PulsoQrPriority) => void;
+  setScheduleSlots: (slots: PulsoScheduleSlot[]) => void;
+  addScheduleSlot: (slot?: Partial<PulsoScheduleSlot>) => void;
+  updateScheduleSlot: (id: string, patch: Partial<PulsoScheduleSlot>) => void;
+  removeScheduleSlot: (id: string) => void;
   setTandaStatus: (tanda: TandaStatus | null) => void;
+  setActiveScheduleLabel: (label: string | null) => void;
   setLastTransitionLabel: (label: string | null) => void;
   setOperatorNote: (note: string | null) => void;
   registerTandaHandlers: (handlers: {
@@ -99,7 +110,8 @@ function pickPersisted(state: PersistedPulsoConfig): PersistedPulsoConfig {
     smartOutroEnabled: state.smartOutroEnabled,
     transitionMode: state.transitionMode,
     tandaSize: state.tandaSize,
-    qrPriority: state.qrPriority
+    qrPriority: state.qrPriority,
+    scheduleSlots: state.scheduleSlots
   };
 }
 
@@ -116,7 +128,9 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
   transitionMode: 'smart',
   tandaSize: 'standard',
   qrPriority: 'tanda-end',
+  scheduleSlots: [],
   tandaStatus: null,
+  activeScheduleLabel: null,
   lastTransitionLabel: null,
   operatorNote: null,
   holdGenreNonce: 0,
@@ -130,7 +144,10 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
     set({ ...cfg, loaded: true });
   },
   setEnabled: (enabled) => {
-    set({ enabled, ...(enabled ? {} : { operatorNote: null, lastTransitionLabel: null }) });
+    set({
+      enabled,
+      ...(enabled ? {} : { operatorNote: null, lastTransitionLabel: null, activeScheduleLabel: null })
+    });
     persistPulso(get());
   },
   setEnergyProfile: (energyProfile) => {
@@ -160,6 +177,39 @@ export const usePulsoStore = create<PulsoStore>((set, get) => ({
   setQrPriority: (qrPriority) => {
     set({ qrPriority });
     persistPulso(get());
+  },
+  setScheduleSlots: (rawSlots) => {
+    set({ scheduleSlots: sanitizeScheduleSlots(rawSlots) });
+    persistPulso(get());
+  },
+  addScheduleSlot: (slot) => {
+    const prev = get().scheduleSlots;
+    const nextSlot: PulsoScheduleSlot = {
+      id: slot?.id ?? `slot-${Date.now()}-${prev.length + 1}`,
+      label: slot?.label?.trim() || `Horario ${prev.length + 1}`,
+      startMinute: slot?.startMinute ?? 20 * 60,
+      endMinute: slot?.endMinute ?? 0,
+      genres: slot?.genres && slot.genres.length > 0 ? slot.genres : ['reggaeton', 'salsa'],
+      ...(slot?.energyProfile ? { energyProfile: slot.energyProfile } : {}),
+      enabled: slot?.enabled ?? true
+    };
+    set({ scheduleSlots: sanitizeScheduleSlots([...prev, nextSlot]) });
+    persistPulso(get());
+  },
+  updateScheduleSlot: (id, patch) => {
+    const next = get().scheduleSlots.map((slot) =>
+      slot.id === id ? { ...slot, ...patch } : slot
+    );
+    set({ scheduleSlots: sanitizeScheduleSlots(next) });
+    persistPulso(get());
+  },
+  removeScheduleSlot: (id) => {
+    set({ scheduleSlots: get().scheduleSlots.filter((slot) => slot.id !== id) });
+    persistPulso(get());
+  },
+  setActiveScheduleLabel: (activeScheduleLabel) => {
+    if (get().activeScheduleLabel === activeScheduleLabel) return;
+    set({ activeScheduleLabel });
   },
   setTandaStatus: (rawStatus) => {
     const tandaStatus = rawStatus

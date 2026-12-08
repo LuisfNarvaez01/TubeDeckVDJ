@@ -7,6 +7,11 @@ import { passesQuality } from './automix/qualityFilter';
 import { currentRun, pickBest, artistsOf, type PlayedRef } from './automix/scoreCandidate';
 import type { EnergyProfile } from './pulso/energyCurve';
 import {
+  chooseScheduledNextGenre,
+  getActiveScheduleSlot,
+  type PulsoScheduleSlot
+} from './pulso/schedulePlanner';
+import {
   buildTandaStatus,
   chooseNextGenreHint,
   drawTandaTarget,
@@ -72,6 +77,8 @@ export interface AutomixOptions {
   plannedTransitionSec?: number;
   /** In Pulso mode, QR requests wait until the tanda closes unless 'urgent' is configured. */
   qrPriority?: 'tanda-end' | 'urgent';
+  /** Optional scheduled genre blocks evaluated against current time in Pulso mode. */
+  scheduleSlots?: PulsoScheduleSlot[];
 }
 
 export interface AutomixTickContext {
@@ -86,6 +93,9 @@ export interface AutomixTickContext {
   /** On-air song text, used to find a similar backup song. */
   activeTitle?: string;
   activeChannel?: string;
+  /** Active track BPM and Camelot key for Pulso harmonic/tempo progression. */
+  activeBpm?: number | null;
+  activeMusicalKey?: string | null;
   /** True when Pulso Smart Outro detected sustained silence in the last 35 s. */
   forceOutro?: boolean;
 }
@@ -123,6 +133,8 @@ export interface AutomixCallbacks {
   planTransitionSec?: (fromDeck: DeckId, toDeck: DeckId, loadedTrack?: YouTubeTrack) => number | null | undefined;
   /** Notifies caller as soon as a transition is confirmed so pending Smart Outro state can clear. */
   onTransitionStarted?: (fromDeck: DeckId, toDeck: DeckId) => void;
+  /** Optional genre search fallback when YouTube Radio lacks tracks in the target/scheduled genre. */
+  searchGenreTracks?: (genre: Genre, excludeIds: string[]) => Promise<YouTubeTrack[]>;
 }
 
 export type FallbackReason = 'offline' | 'empty' | 'failed' | 'local-mode' | 'autopilot';
@@ -212,6 +224,8 @@ export class QueueAndAutomixEngine {
   private energyProfile: EnergyProfile = 'auto';
   private activeTandaSize: TandaSize = 'standard';
   private nextGenreHint: Genre | null = null;
+  private activeScheduleSlot: PulsoScheduleSlot | null = null;
+  private lastGenreSearchMs = -Infinity;
   private pendingOutro = false;
   private forcedTurn = false;
 
@@ -232,16 +246,38 @@ export class QueueAndAutomixEngine {
     return this.getPulsoStatus(nowMs).tanda;
   }
 
-  /** Pulso shortcut: ends the current tanda now and advances/targets the immediate neighbour genre. */
+  /** Pulso shortcut: ends the current tanda now and advances/targets the immediate neighbour or scheduled genre. */
   forceNextTandaGenre(nowMs = Date.now()): TandaStatus {
     const run = currentRun(this.recentOnAir);
     const hour = new Date(nowMs).getHours();
-    const neighbours = listNeighbourGenres(run.genre, this.energyProfile, hour);
-    if (!this.nextGenreHint || this.nextGenreHint === run.genre) {
-      this.nextGenreHint = neighbours[0] ?? chooseNextGenreHint(run.genre, this.energyProfile, hour, this.random);
-    } else if (this.forcedTurn && neighbours.length > 1) {
-      const idx = neighbours.indexOf(this.nextGenreHint);
-      this.nextGenreHint = neighbours[(idx + 1) % neighbours.length];
+    const effectiveProfile = this.activeScheduleSlot?.energyProfile ?? this.energyProfile;
+    if (this.activeScheduleSlot && this.activeScheduleSlot.genres.length > 0) {
+      const slotGenres = this.activeScheduleSlot.genres;
+      if (slotGenres.length === 1) {
+        this.nextGenreHint = slotGenres[0];
+      } else {
+        const anchor = this.forcedTurn && this.nextGenreHint ? this.nextGenreHint : run.genre;
+        const others = slotGenres.filter((g) => g !== anchor);
+        if (this.forcedTurn && others.length > 0) {
+          const idx = slotGenres.indexOf(anchor);
+          this.nextGenreHint = slotGenres[(idx + 1) % slotGenres.length];
+        } else {
+          this.nextGenreHint = chooseScheduledNextGenre(
+            this.activeScheduleSlot,
+            run.genre,
+            this.recentOnAir.map((r) => r.genre),
+            this.random
+          );
+        }
+      }
+    } else {
+      const neighbours = listNeighbourGenres(run.genre, effectiveProfile, hour);
+      if (!this.nextGenreHint || this.nextGenreHint === run.genre) {
+        this.nextGenreHint = neighbours[0] ?? chooseNextGenreHint(run.genre, effectiveProfile, hour, this.random);
+      } else if (this.forcedTurn && neighbours.length > 1) {
+        const idx = neighbours.indexOf(this.nextGenreHint);
+        this.nextGenreHint = neighbours[(idx + 1) % neighbours.length];
+      }
     }
     this.runTarget = Math.max(1, run.length);
     this.forcedTurn = true;
@@ -251,15 +287,18 @@ export class QueueAndAutomixEngine {
   getPulsoStatus(nowMs = Date.now()): {
     enabled: boolean;
     profile: EnergyProfile;
+    activeScheduleSlot: PulsoScheduleSlot | null;
     tanda: TandaStatus;
   } {
+    const effectiveProfile = this.activeScheduleSlot?.energyProfile ?? this.energyProfile;
     return {
       enabled: this.pulsoActive,
-      profile: this.energyProfile,
+      profile: effectiveProfile,
+      activeScheduleSlot: this.activeScheduleSlot,
       tanda: buildTandaStatus(
         this.recentOnAir,
         this.runTarget,
-        this.energyProfile,
+        effectiveProfile,
         new Date(nowMs).getHours(),
         this.nextGenreHint,
         this.activeTandaSize
@@ -647,12 +686,20 @@ export class QueueAndAutomixEngine {
         this.runTarget = drawTandaTarget(this.random, tandaSize);
         this.activeTandaSize = tandaSize;
       }
-      this.nextGenreHint = chooseNextGenreHint(
-        genre,
-        energyProfile,
-        new Date(nowMs).getHours(),
-        this.random
-      );
+      const effectiveProfile = this.activeScheduleSlot?.energyProfile ?? energyProfile;
+      this.nextGenreHint = this.activeScheduleSlot
+        ? chooseScheduledNextGenre(
+            this.activeScheduleSlot,
+            genre,
+            this.recentOnAir.map((r) => r.genre),
+            this.random
+          )
+        : chooseNextGenreHint(
+            genre,
+            effectiveProfile,
+            new Date(nowMs).getHours(),
+            this.random
+          );
     } else if (genre !== before) {
       this.runTarget = 4 + Math.floor(this.random() * 3);
     }
@@ -738,6 +785,7 @@ export class QueueAndAutomixEngine {
 
     let nextSuggested: YouTubeTrack | undefined;
     if (smart) {
+      const effectiveProfile = this.activeScheduleSlot?.energyProfile ?? energyProfile;
       const base = {
         recent: this.recentOnAir,
         runTarget: this.runTarget,
@@ -746,13 +794,60 @@ export class QueueAndAutomixEngine {
         now: nowMs,
         pulsoEnabled,
         ...(pulsoEnabled
-          ? { energyProfile, targetNextGenre: this.nextGenreHint, lastArtistAt: this.lastArtistAt }
+          ? {
+              energyProfile: effectiveProfile,
+              targetNextGenre: this.nextGenreHint,
+              lastArtistAt: this.lastArtistAt,
+              allowedGenres: this.activeScheduleSlot?.genres ?? null,
+              activeBpm: context.activeBpm ?? null,
+              activeMusicalKey: context.activeMusicalKey ?? null
+            }
           : {})
       };
       let best = pickBest(base, this.radioPool, this.random) ?? pickBest({ ...base, relaxRun: true }, this.radioPool, this.random);
+      if (
+        !best &&
+        pulsoEnabled &&
+        callbacks.searchGenreTracks &&
+        nowMs - this.lastGenreSearchMs >= 10_000
+      ) {
+        const targetGenre: Genre | null = this.activeScheduleSlot
+          ? this.nextGenreHint && this.activeScheduleSlot.genres.includes(this.nextGenreHint)
+            ? this.nextGenreHint
+            : (this.activeScheduleSlot.genres[0] ?? null)
+          : this.nextGenreHint;
+        if (targetGenre && targetGenre !== 'otros') {
+          this.lastGenreSearchMs = nowMs;
+          let genreTracks: YouTubeTrack[] = [];
+          try {
+            genreTracks = await withTimeout(
+              callbacks.searchGenreTracks(targetGenre, this.excludeIdsForRequest(excluded)),
+              FETCH_TIMEOUT_MS,
+              'Búsqueda género Pulso'
+            );
+          } catch {
+            genreTracks = [];
+          }
+          const existingKeys = new Set(
+            this.radioPool.map((t) => looseSongKey(t.title) || t.videoId)
+          );
+          for (const t of genreTracks) {
+            if (!isFresh(t) || !passesQuality(t)) continue;
+            const k = looseSongKey(t.title) || t.videoId;
+            if (existingKeys.has(k)) continue;
+            existingKeys.add(k);
+            this.radioPool.push(t);
+          }
+          best = pickBest(base, this.radioPool, this.random) ?? pickBest({ ...base, relaxRun: true }, this.radioPool, this.random);
+        }
+      }
       const cycleDone = (this.radioMissCount + 1) % seeds.length === 0;
       // every seed gave nothing that fits: take the best of this pool without the run and artist-gap rules
-      if (!best && cycleDone) best = pickBest({ ...base, relaxRun: true, relaxArtist: true }, this.radioPool, this.random);
+      if (!best && cycleDone) {
+        best =
+          pickBest({ ...base, relaxRun: true, relaxArtist: true }, this.radioPool, this.random) ??
+          pickBest({ ...base, relaxRun: true, relaxArtist: true, relaxSchedule: true }, this.radioPool, this.random);
+      }
       if (!best) {
         // Nothing fits the genre steps right now: ask the radio again with another seed.
         this.radioPool = [];
@@ -869,6 +964,9 @@ export class QueueAndAutomixEngine {
     const pulsoEnabled = Boolean(options.pulsoEnabled);
     const energyProfile: EnergyProfile = options.energyProfile ?? 'auto';
     const tandaSize: TandaSize = options.tandaSize ?? 'standard';
+    this.activeScheduleSlot = pulsoEnabled
+      ? getActiveScheduleSlot(options.scheduleSlots ?? [], nowMs)
+      : null;
     if (pulsoEnabled && !this.pulsoActive) {
       this.runTarget = drawTandaTarget(this.random, tandaSize);
       this.activeTandaSize = tandaSize;
@@ -876,6 +974,7 @@ export class QueueAndAutomixEngine {
       this.runTarget = 4 + Math.floor(this.random() * 3);
       this.activeTandaSize = 'standard';
       this.nextGenreHint = null;
+      this.activeScheduleSlot = null;
       this.pendingOutro = false;
     }
     this.pulsoActive = pulsoEnabled;
