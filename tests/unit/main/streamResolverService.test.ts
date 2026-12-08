@@ -123,6 +123,45 @@ describe('StreamResolverService', () => {
     expect(resolved.videoVariants?.['480p']?.url).toContain('video480h264');
   });
 
+  it('preserves muxedUrl fallback on dash-split when a 360p muxed candidate exists', async () => {
+    const runner = vi.fn<YtDlpRunner>().mockResolvedValue({
+      formats: [
+        {
+          format_id: '18',
+          ext: 'mp4',
+          height: 360,
+          vcodec: 'avc1.42001E',
+          acodec: 'mp4a.40.2',
+          url: `https://cdn.example/muxed360?expire=${expireEpochSec}`,
+          fps: 30
+        },
+        {
+          format_id: '136',
+          ext: 'mp4',
+          height: 720,
+          vcodec: 'avc1.4D401F',
+          acodec: 'none',
+          url: `https://cdn.example/video720h264?expire=${expireEpochSec}`,
+          fps: 30
+        },
+        {
+          format_id: '140',
+          ext: 'm4a',
+          vcodec: 'none',
+          acodec: 'mp4a.40.2',
+          abr: 128,
+          url: `https://cdn.example/audio140?expire=${expireEpochSec}`
+        }
+      ]
+    });
+
+    const service = new StreamResolverService(runner);
+    const resolved = await service.resolve('xyzXYZ_9876');
+    expect(resolved.mode).toBe('dash-split');
+    expect(resolved.muxedUrl).toContain('muxed360');
+    expect(resolved.mimeTypes.muxed).toBe('video/mp4');
+  });
+
   it('rejects invalid videoId and falls back to Innertube when yt-dlp fails', async () => {
     const runner = vi.fn<YtDlpRunner>().mockRejectedValue(new Error('yt-dlp exited 1'));
     const fallback = vi.fn().mockResolvedValue({

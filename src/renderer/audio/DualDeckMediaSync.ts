@@ -13,7 +13,10 @@ export interface LoadDeckStreamParams {
   videoQualityUrls?: Partial<Record<VideoQualityTier, string>>;
   preferredQuality?: VideoQualityPreference;
   mediaKind?: 'video' | 'audio';
+  loadTimeoutMs?: number;
   onQualityDowngraded?: (quality: VideoQualityTier, reason: string) => void;
+  onMuxedFallback?: (reason: string) => void;
+  onSyncDegraded?: (reason: 'downgraded' | 'hide-video', detail: string) => void;
 }
 
 const SOFT_DRIFT_DEADBAND_SEC = 0.06;
@@ -117,7 +120,11 @@ export class DualDeckMediaSync {
   private preferredQuality: VideoQualityPreference = 'auto';
   private activeQuality: VideoQualityTier | null = null;
   private videoQualityUrls: Partial<Record<VideoQualityTier, string>> = {};
+  private muxedFallbackUrl: string | null = null;
+  private canPlayTimeoutMs = 4500;
   private onQualityDowngraded?: (quality: VideoQualityTier, reason: string) => void;
+  private onMuxedFallback?: (reason: string) => void;
+  private onSyncDegraded?: (reason: 'downgraded' | 'hide-video', detail: string) => void;
 
   private basePlaybackRate = 1;
   private tempBendMultiplier = 1;
@@ -126,7 +133,11 @@ export class DualDeckMediaSync {
   private lastHealthAudioTime = 0;
   private lastHealthVideoTime = 0;
   private stallStartedMs: number | null = null;
+  private lagStartedMs: number | null = null;
   private stallRecoveryCount = 0;
+  private hasDowngraded = false;
+  private videoHidden = false;
+  private hasPlayedCurrentTrack = false;
   private disposed = false;
 
   constructor(
@@ -157,6 +168,10 @@ export class DualDeckMediaSync {
     return this.activeQuality;
   }
 
+  isVideoHidden(): boolean {
+    return this.videoHidden;
+  }
+
   getAudioElement(): HTMLMediaElement {
     if (this.mediaKind === 'audio' || this.mode === 'dash-split') {
       return this.audioEl;
@@ -176,7 +191,32 @@ export class DualDeckMediaSync {
     this.lastHealthAudioTime = 0;
     this.lastHealthVideoTime = 0;
     this.stallStartedMs = null;
+    this.lagStartedMs = null;
     this.stallRecoveryCount = 0;
+  }
+
+  /** Switches from dash-split to muxed strictly before audio starts playing. */
+  private async switchToMuxedBeforePlay(reason: string): Promise<void> {
+    if (
+      this.hasPlayedCurrentTrack ||
+      !this.audioEl.paused ||
+      !this.videoEl.paused ||
+      this.mode !== 'dash-split' ||
+      this.mediaKind !== 'video' ||
+      !this.muxedFallbackUrl
+    ) {
+      return;
+    }
+    this.mode = 'muxed';
+    this.activeQuality = null;
+    this.audioEl.src = '';
+    this.videoEl.crossOrigin = 'anonymous';
+    this.videoEl.muted = false;
+    this.videoEl.src = this.muxedFallbackUrl;
+    this.videoEl.currentTime = 0;
+    this.videoEl.load();
+    await waitForCanPlay(this.videoEl, this.canPlayTimeoutMs);
+    this.onMuxedFallback?.(reason);
   }
 
   async load(params: LoadDeckStreamParams): Promise<DeckMediaElements> {
@@ -186,11 +226,18 @@ export class DualDeckMediaSync {
 
     this.pause();
     this.resetHealthTracker();
+    this.hasDowngraded = false;
+    this.videoHidden = false;
+    this.hasPlayedCurrentTrack = false;
     this.mode = params.mode;
     this.mediaKind = params.mediaKind ?? 'video';
     this.preferredQuality = params.preferredQuality ?? this.preferredQuality;
     this.videoQualityUrls = params.videoQualityUrls ? { ...params.videoQualityUrls } : {};
+    this.muxedFallbackUrl = params.muxedUrl ?? null;
+    this.canPlayTimeoutMs = params.loadTimeoutMs ?? 4500;
     this.onQualityDowngraded = params.onQualityDowngraded;
+    this.onMuxedFallback = params.onMuxedFallback;
+    this.onSyncDegraded = params.onSyncDegraded;
 
     if (this.mediaKind === 'audio') {
       const audioSrc = params.audioUrl ?? params.muxedUrl;
@@ -204,7 +251,7 @@ export class DualDeckMediaSync {
       this.audioEl.src = audioSrc;
       this.audioEl.currentTime = 0;
       this.audioEl.load();
-      await waitForCanPlay(this.audioEl);
+      await waitForCanPlay(this.audioEl, this.canPlayTimeoutMs);
     } else if (params.mode === 'dash-split') {
       if (!params.videoUrl || !params.audioUrl) {
         throw new Error('dash-split mode requires both videoUrl and audioUrl');
@@ -225,7 +272,15 @@ export class DualDeckMediaSync {
       this.videoEl.currentTime = 0;
       this.audioEl.load();
       this.videoEl.load();
-      await Promise.all([waitForCanPlay(this.audioEl), waitForCanPlay(this.videoEl)]);
+      await Promise.all([
+        waitForCanPlay(this.audioEl, this.canPlayTimeoutMs),
+        waitForCanPlay(this.videoEl, this.canPlayTimeoutMs)
+      ]);
+      if (this.muxedFallbackUrl && (this.videoEl.readyState < 2 || Boolean(this.videoEl.error))) {
+        await this.switchToMuxedBeforePlay(
+          'Video DASH no respondió al cargar; usando respaldo entrelazado'
+        );
+      }
     } else {
       if (!params.muxedUrl) {
         throw new Error('muxed mode requires muxedUrl');
@@ -237,7 +292,7 @@ export class DualDeckMediaSync {
       this.videoEl.src = params.muxedUrl;
       this.videoEl.currentTime = 0;
       this.videoEl.load();
-      await waitForCanPlay(this.videoEl);
+      await waitForCanPlay(this.videoEl, this.canPlayTimeoutMs);
     }
 
     return {
@@ -256,8 +311,23 @@ export class DualDeckMediaSync {
    * After load(): true when the stream really delivered data. A load can "finish" on the
    * canplay timeout with nothing received, which left the deck at 00:00.
    */
-  waitUntilReady(timeoutMs: number): Promise<boolean> {
-    return waitForMediaData(this.primaryElement(), timeoutMs);
+  async waitUntilReady(timeoutMs: number): Promise<boolean> {
+    const ready = await waitForMediaData(this.primaryElement(), timeoutMs);
+    if (
+      this.mode === 'dash-split' &&
+      this.mediaKind === 'video' &&
+      !this.hasPlayedCurrentTrack &&
+      this.audioEl.paused &&
+      this.videoEl.paused &&
+      this.muxedFallbackUrl &&
+      (this.videoEl.readyState < 2 || Boolean(this.videoEl.error) || !ready)
+    ) {
+      await this.switchToMuxedBeforePlay(
+        'Video DASH lento al preparar; usando respaldo entrelazado'
+      );
+      return waitForMediaData(this.primaryElement(), Math.max(2000, Math.floor(timeoutMs / 2)));
+    }
+    return ready;
   }
 
   setPreferredQuality(pref: VideoQualityPreference): VideoQualityTier | null {
@@ -287,11 +357,16 @@ export class DualDeckMediaSync {
   }
 
   async play(): Promise<void> {
+    this.hasPlayedCurrentTrack = true;
     if (this.mediaKind === 'audio') {
       await this.audioEl.play();
       return;
     }
     if (this.mode === 'dash-split') {
+      if (this.videoHidden) {
+        await this.audioEl.play();
+        return;
+      }
       if (Math.abs(this.videoEl.currentTime - this.audioEl.currentTime) > 0.15) {
         this.videoEl.currentTime = this.audioEl.currentTime;
       }
@@ -314,6 +389,11 @@ export class DualDeckMediaSync {
       return;
     }
     if (this.mode === 'dash-split') {
+      if (this.videoHidden) {
+        this.audioEl.currentTime = safeTime;
+        await waitForCanPlay(this.audioEl, 1500);
+        return;
+      }
       const wasPlaying = !this.audioEl.paused;
       if (wasPlaying) {
         this.pause();
@@ -351,7 +431,7 @@ export class DualDeckMediaSync {
   }
 
   syncDrift(nowMs = Date.now()): boolean {
-    if (this.mode !== 'dash-split' || this.mediaKind !== 'video') {
+    if (this.mode !== 'dash-split' || this.mediaKind !== 'video' || this.videoHidden) {
       return false;
     }
     if (this.audioEl.paused || this.videoEl.paused || this.videoEl.readyState < 3) {
@@ -385,13 +465,20 @@ export class DualDeckMediaSync {
     return true;
   }
 
-  checkVideoHealth(nowMs = Date.now()): 'ok' | 'resumed' | 'kicked' | 'downgraded' {
+  checkVideoHealth(nowMs = Date.now()): 'ok' | 'resumed' | 'kicked' | 'downgraded' | 'hide-video' {
     if (this.mode === 'dash-split' && this.mediaKind === 'video' && this.audioEl.ended && !this.videoEl.paused) {
       // The song is over: the picture must stop with it, never keep running on its own.
       this.videoEl.pause();
     }
-    if (this.mode !== 'dash-split' || this.mediaKind !== 'video' || this.audioEl.paused || this.audioEl.ended) {
+    if (
+      this.mode !== 'dash-split' ||
+      this.mediaKind !== 'video' ||
+      this.audioEl.paused ||
+      this.audioEl.ended ||
+      this.videoHidden
+    ) {
       this.stallStartedMs = null;
+      this.lagStartedMs = null;
       return 'ok';
     }
 
@@ -399,6 +486,7 @@ export class DualDeckMediaSync {
     // sound). The video stream is often a little shorter than the audio one.
     if (this.videoEl.ended || this.nearEnd(this.videoEl)) {
       this.stallStartedMs = null;
+      this.lagStartedMs = null;
       return 'ok';
     }
 
@@ -412,49 +500,69 @@ export class DualDeckMediaSync {
     // never detected and stayed frozen for the whole song.
     const audioDelta = Math.abs(this.audioEl.currentTime - this.lastHealthAudioTime);
     const videoDelta = Math.abs(this.videoEl.currentTime - this.lastHealthVideoTime);
+    const absDrift = Math.abs(this.audioEl.currentTime - this.videoEl.currentTime);
+    const isBufferingOrLagging = this.videoEl.readyState < 3 || absDrift > 0.35;
 
     if (videoDelta >= 0.05) {
       this.lastHealthVideoTime = this.videoEl.currentTime;
       this.lastHealthAudioTime = this.audioEl.currentTime;
       this.stallStartedMs = null;
-      return 'ok';
-    }
-
-    if (audioDelta > 0.04) {
-      if (this.stallStartedMs === null) {
-        this.stallStartedMs = nowMs;
+      if (!isBufferingOrLagging || audioDelta <= 0.02) {
+        this.lagStartedMs = null;
         return 'ok';
       }
-
-      if (nowMs - this.stallStartedMs >= STALL_DETECTION_MS) {
-        if (this.stallRecoveryCount === 0) {
-          this.stallRecoveryCount = 1;
-          this.stallStartedMs = nowMs;
-          if (this.videoEl.readyState >= 2) {
-            this.videoEl.currentTime = this.audioEl.currentTime + 0.12;
-          }
-          this.lastHealthVideoTime = this.videoEl.currentTime;
-          this.lastHealthAudioTime = this.audioEl.currentTime;
-          void Promise.resolve(this.videoEl.play?.()).catch(() => {});
-          return 'kicked';
-        }
-
-        const currentIdx = this.activeQuality ? TIER_ORDER_DESC.indexOf(this.activeQuality) : 1;
-        const lowerTier = TIER_ORDER_DESC.slice(Math.max(0, currentIdx + 1)).find(
-          (t) => Boolean(this.videoQualityUrls[t])
-        );
-        if (lowerTier && this.videoQualityUrls[lowerTier]) {
-          const nextUrl = this.videoQualityUrls[lowerTier]!;
-          this.hotSwapVideoQuality(lowerTier, nextUrl);
-          this.onQualityDowngraded?.(
-            lowerTier,
-            `Video ajustado a ${lowerTier} para mantener fluidez sin cortes`
-          );
-          return 'downgraded';
-        }
-
-        this.stallStartedMs = nowMs;
+      if (this.lagStartedMs === null) {
+        this.lagStartedMs = nowMs;
+        return 'ok';
       }
+      if (nowMs - this.lagStartedMs < STALL_DETECTION_MS) {
+        return 'ok';
+      }
+    } else if (audioDelta > 0.04) {
+      this.stallStartedMs ??= nowMs;
+      this.lagStartedMs ??= nowMs;
+    }
+
+    const stallElapsed = this.stallStartedMs !== null ? nowMs - this.stallStartedMs : 0;
+    const lagElapsed = this.lagStartedMs !== null ? nowMs - this.lagStartedMs : 0;
+
+    if (
+      (audioDelta > 0.04 || videoDelta >= 0.05) &&
+      (stallElapsed >= STALL_DETECTION_MS || lagElapsed >= STALL_DETECTION_MS)
+    ) {
+      if (this.stallRecoveryCount === 0 && !this.hasDowngraded) {
+        this.stallRecoveryCount = 1;
+        this.stallStartedMs = nowMs;
+        this.lagStartedMs = nowMs;
+        if (this.videoEl.readyState >= 2) {
+          this.videoEl.currentTime = this.audioEl.currentTime + 0.12;
+        }
+        this.lastHealthVideoTime = this.videoEl.currentTime;
+        this.lastHealthAudioTime = this.audioEl.currentTime;
+        void Promise.resolve(this.videoEl.play?.()).catch(() => {});
+        return 'kicked';
+      }
+
+      const currentIdx = this.activeQuality ? TIER_ORDER_DESC.indexOf(this.activeQuality) : 1;
+      const lowerTier = TIER_ORDER_DESC.slice(Math.max(0, currentIdx + 1)).find(
+        (t) => Boolean(this.videoQualityUrls[t])
+      );
+      if (lowerTier && this.videoQualityUrls[lowerTier]) {
+        const nextUrl = this.videoQualityUrls[lowerTier]!;
+        this.hotSwapVideoQuality(lowerTier, nextUrl);
+        this.hasDowngraded = true;
+        const msg = `Video ajustado a ${lowerTier} para mantener fluidez sin cortes`;
+        this.onQualityDowngraded?.(lowerTier, msg);
+        this.onSyncDegraded?.('downgraded', msg);
+        return 'downgraded';
+      }
+
+      this.videoHidden = true;
+      this.stallStartedMs = null;
+      this.lagStartedMs = null;
+      this.videoEl.pause();
+      this.onSyncDegraded?.('hide-video', 'Video pausado por red lenta (audio estable)');
+      return 'hide-video';
     }
 
     return 'ok';

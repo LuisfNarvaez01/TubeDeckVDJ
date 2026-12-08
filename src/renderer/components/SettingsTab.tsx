@@ -15,6 +15,8 @@ import {
   Music2,
   SquarePlay,
   Mic,
+  ChevronDown,
+  ChevronUp,
   type LucideIcon
 } from 'lucide-react';
 import type { MidiMapping, VideoQualityPreference } from '../../shared/types';
@@ -109,6 +111,7 @@ export function SettingsTab({
   const settings = useSettingsStore();
   const upd = settings.updaterStatus;
   const [section, setSection] = useState<SectionId>(readSection);
+  const [syncLogOpen, setSyncLogOpen] = useState(false);
   const active = SECTIONS.find((x) => x.id === section) ?? SECTIONS[0];
 
   const pick = (id: SectionId): void => {
@@ -317,6 +320,59 @@ export function SettingsTab({
               </button>
               <p className="mt-1 text-[11px] text-muted">Un borde neutro muy sutil que sigue el bajo. Solo en movimiento completo.</p>
             </div>
+            <div className="rounded-lg border border-white/[0.06] bg-ground p-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.avoidSlowYouTube}
+                aria-label="Priorizar música local si internet está lento"
+                onClick={() => settings.setAvoidSlowYouTube(!settings.avoidSlowYouTube)}
+                className="flex w-full items-center justify-between gap-3 rounded px-1 py-1 text-left text-xs text-ink cursor-pointer"
+              >
+                <span>Priorizar música local si internet está lento</span>
+                <span className="text-muted">{settings.avoidSlowYouTube ? 'Activado' : 'Apagado'}</span>
+              </button>
+              <p className="mt-1 text-[11px] text-muted">
+                Si hay lentitud, el Automix elige música del PC. Nunca reemplaza pedidos de mesa ni tu cola.
+              </p>
+            </div>
+            {settings.syncDegradationLog.length > 0 ? (
+              <div className="rounded-lg border border-white/[0.06] bg-ground p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={syncLogOpen}
+                    onClick={() => setSyncLogOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-left text-xs font-semibold text-ink cursor-pointer"
+                  >
+                    {syncLogOpen ? <ChevronUp className="h-3.5 w-3.5 text-muted" /> : <ChevronDown className="h-3.5 w-3.5 text-muted" />}
+                    Registro de sincronía y red ({settings.syncDegradationLog.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => settings.clearSyncDegradationLog()}
+                    className="rounded border border-white/[0.08] bg-raised px-2 py-0.5 text-[11px] text-muted hover:text-ink cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                </div>
+                {syncLogOpen ? (
+                  <ul className="mt-2 max-h-36 space-y-1.5 overflow-y-auto border-t border-white/[0.06] pt-2">
+                    {settings.syncDegradationLog.map((entry, idx) => (
+                      <li key={`${entry.at}-${entry.videoId}-${idx}`} className="flex items-start justify-between gap-2 text-[11px]">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-ink-2">{entry.title}</p>
+                          <p className="text-muted">{entry.detail}</p>
+                        </div>
+                        <span className="shrink-0 font-mono-tabular text-[10px] text-faint">
+                          {new Date(entry.at).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
             <MotionLevelSetting />
             <PromosSettings />
           </Stack>
