@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Eye, Mic, Minus, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { AlertTriangle, Eye, Mic, Minus, Plus, RefreshCw, Sparkles } from 'lucide-react';
 import {
   KARAOKE_MAX_OFFSET_MS,
   type DeckId,
@@ -19,7 +19,7 @@ import {
   LYRIC_STATUS_LABELS
 } from '../karaoke/lyricStyle';
 import { MIC_STATE_TEXT } from '../karaoke/scoring';
-import { useKaraokeStore } from '../karaoke/useKaraokeStore';
+import { MAX_SPEAKER_LATENCY_MS, useKaraokeStore } from '../karaoke/useKaraokeStore';
 import { useDeckStore } from '../store/useDeckStore';
 import { useMixerStore } from '../store/useMixerStore';
 
@@ -176,10 +176,95 @@ export function KaraokeSettings(): ReactElement {
         </>
       ) : null}
 
+      <SpeakerLatencySection />
+
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={controlBtn} onClick={() => void window.tubedeckAPI?.karaokeAction?.({ type: 'close-night' })}>
           Cerrar la noche (resumen)
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** Global speaker/BT latency compensation (0..1000 ms) with ±25 ms steps and 2-tap calibration. */
+function SpeakerLatencySection(): ReactElement {
+  const ctl = getKaraokeController();
+  const speakerLatencyMs = useKaraokeStore((s) => s.speakerLatencyMs);
+  const [calibrating, setCalibrating] = useState<{ anchorMs: number; taps: number[] } | null>(null);
+
+  const handleTap = (): void => {
+    const now = performance.now();
+    if (!calibrating) {
+      setCalibrating({ anchorMs: now, taps: [] });
+      return;
+    }
+    const raw = (now - calibrating.anchorMs) % 1000;
+    const sample = Math.max(0, Math.min(MAX_SPEAKER_LATENCY_MS, Math.round(raw)));
+    const nextTaps = [...calibrating.taps, sample];
+    if (nextTaps.length >= 2) {
+      const avg = Math.round((nextTaps[0] + nextTaps[1]) / 2 / 5) * 5;
+      ctl.setSpeakerLatencyMs(avg);
+      setCalibrating(null);
+      return;
+    }
+    setCalibrating({ ...calibrating, taps: nextTaps });
+  };
+
+  return (
+    <div className="grid gap-2 rounded border border-white/[0.06] bg-raised/50 p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium text-ink">Latencia de parlantes (ms)</span>
+        <span className="font-mono-tabular text-xs font-semibold text-ink" aria-live="polite">
+          {speakerLatencyMs} ms
+        </span>
+      </div>
+      <p className="text-[11px] leading-snug text-muted">
+        Compensa el retardo de sonido en parlantes o Bluetooth para que la letra no se adelante.
+      </p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          className={controlBtn}
+          aria-label="Restar 25 ms de latencia de parlantes"
+          disabled={speakerLatencyMs <= 0}
+          onClick={() => ctl.setSpeakerLatencyMs(speakerLatencyMs - 25)}
+        >
+          -25 ms
+        </button>
+        <button
+          type="button"
+          className={controlBtn}
+          aria-label="Restablecer latencia de parlantes a 0 ms"
+          disabled={speakerLatencyMs === 0}
+          onClick={() => ctl.setSpeakerLatencyMs(0)}
+        >
+          0 ms
+        </button>
+        <button
+          type="button"
+          className={controlBtn}
+          aria-label="Sumar 25 ms de latencia de parlantes"
+          disabled={speakerLatencyMs >= MAX_SPEAKER_LATENCY_MS}
+          onClick={() => ctl.setSpeakerLatencyMs(speakerLatencyMs + 25)}
+        >
+          +25 ms
+        </button>
+        {calibrating ? (
+          <>
+            <button type="button" className={chipBtn(true)} onClick={handleTap}>
+              <span className="h-2 w-2 rounded-full bg-deck-a animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+              Tocar al pulso ({calibrating.taps.length + 1}/2)
+            </button>
+            <button type="button" className={controlBtn} onClick={() => setCalibrating(null)}>
+              Cancelar
+            </button>
+          </>
+        ) : (
+          <button type="button" className={controlBtn} onClick={handleTap}>
+            Calibrar por toque
+          </button>
+        )}
       </div>
     </div>
   );
@@ -191,6 +276,7 @@ function LyricsOffset(): ReactElement {
   const { has, offsetMs: off } = useKaraokeStore((s) => s.lyrics);
   const lyricsStatus = useKaraokeStore((s) => s.lyricsStatus);
   const plainText = useKaraokeStore((s) => s.plainText);
+  const durationDiffSec = useKaraokeStore((s) => s.durationDiffSec);
   const crossfader = useMixerStore((s) => s.crossfader);
   const decks = useDeckStore((s) => s.decks);
   const [showPlain, setShowPlain] = useState(false);
@@ -254,6 +340,18 @@ function LyricsOffset(): ReactElement {
         </div>
       ) : null}
 
+      {has && durationDiffSec !== null && Math.abs(durationDiffSec) > 2 ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded border border-deck-b/40 bg-deck-b/10 px-2.5 py-1.5 text-[11px] text-ink"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-deck-b" aria-hidden="true" />
+          <span>
+            La letra puede ir corrida ({Math.round(Math.abs(durationDiffSec))} s de diferencia con el video). Ajusta con «Ajustar a esta frase» o ±1 s.
+          </span>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" className={controlBtn} aria-label="Atrasar la letra 1 segundo" disabled={!has || off <= -KARAOKE_MAX_OFFSET_MS} onClick={() => nudge(-1000)}>
           -1 s
@@ -280,9 +378,9 @@ function LyricsOffset(): ReactElement {
           type="button"
           className={controlBtn}
           disabled={!has}
-          onClick={() => ctl.alignFirstLyricNow(playbackSec, setRemote)}
+          onClick={() => ctl.alignToPhrase(playbackSec, setRemote)}
         >
-          Sincronizar primera línea aquí
+          Ajustar a esta frase
         </button>
         <button
           type="button"

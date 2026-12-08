@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   FolderOpen,
+  Lightbulb,
   ListMusic,
   Loader2,
   Monitor,
@@ -21,7 +22,13 @@ import {
   SkipForward,
   Volume2
 } from 'lucide-react';
-import type { YouTubeTrack } from '../../shared/types';
+import type {
+  HistoryTasteProfile,
+  TasteSeedTrack,
+  TasteSummary,
+  YouTubeTrack
+} from '../../shared/types';
+import { genreOf } from '../dj/automix/genreOf';
 import { cleanTrackTitleForOsd } from '../video/OverlayCompositor';
 import { SimpleKaraokePanel } from './SimpleKaraokePanel';
 
@@ -51,7 +58,8 @@ export type SimpleBarChipId =
   | 'salsa'
   | 'reggaeton'
   | 'popular'
-  | 'mas-tocadas';
+  | 'mas-tocadas'
+  | (string & {});
 
 export interface SimpleBarChip {
   id: SimpleBarChipId;
@@ -68,6 +76,82 @@ export const SIMPLE_BAR_CHIPS: ReadonlyArray<SimpleBarChip> = [
   { id: 'popular', label: 'Popular/Despecho', query: 'musica popular despecho' },
   { id: 'mas-tocadas', label: 'Más tocadas', query: null }
 ];
+
+const GENRE_CHIP_CATALOG: Record<string, SimpleBarChip> = {
+  vallenato: { id: 'vallenato', label: 'Vallenato', query: 'vallenato exitos' },
+  salsa: { id: 'salsa', label: 'Salsa', query: 'salsa clasica y romantica' },
+  reggaeton: { id: 'reggaeton', label: 'Reggaeton', query: 'reggaeton exitos' },
+  popular: { id: 'popular', label: 'Popular/Despecho', query: 'musica popular despecho' },
+  merengue: { id: 'merengue', label: 'Merengue', query: 'merengue clasico y moderno' },
+  bachata: { id: 'bachata', label: 'Bachata', query: 'bachata exitos' },
+  cumbia: { id: 'cumbia', label: 'Cumbia', query: 'cumbia exitos' },
+  'regional-mx': { id: 'regional-mx', label: 'Regional MX', query: 'musica regional mexicana exitos' },
+  champeta: { id: 'champeta', label: 'Champeta', query: 'champeta exitos' },
+  'rock-es': { id: 'rock-es', label: 'Rock en español', query: 'rock en español clasicos' },
+  balada: { id: 'balada', label: 'Baladas', query: 'baladas en español exitos' },
+  electronica: { id: 'electronica', label: 'Electrónica', query: 'musica electronica club' },
+  'pop-latino': { id: 'pop-latino', label: 'Pop Latino', query: 'pop latino exitos' },
+  'pop-anglo': { id: 'pop-anglo', label: 'Pop Anglo', query: 'pop hits en ingles' },
+  'rap-hiphop': { id: 'rap-hiphop', label: 'Rap / Hip Hop', query: 'rap en español exitos' }
+};
+
+const FALLBACK_GENRE_ORDER = ['vallenato', 'salsa', 'reggaeton', 'popular'] as const;
+
+export interface SimpleBarChipSource {
+  tasteProfile?: HistoryTasteProfile | null;
+  tasteSummary?: TasteSummary | null;
+  seeds?: TasteSeedTrack[];
+  recentTracks?: YouTubeTrack[];
+}
+
+/**
+ * Builds the quick-filter chips for Vista Sencilla from configured seeds, liked artists
+ * and play history, falling back to classic bar genres when no history exists yet.
+ */
+export function buildSimpleBarChips(source?: SimpleBarChipSource): SimpleBarChip[] {
+  const scores = new Map<string, number>();
+  const bump = (genre: string, weight: number): void => {
+    if (!genre || genre === 'otros' || !(genre in GENRE_CHIP_CATALOG)) return;
+    scores.set(genre, (scores.get(genre) ?? 0) + Math.max(0.5, weight));
+  };
+
+  for (const artist of source?.tasteSummary?.topArtists ?? []) {
+    bump(genreOf({ title: artist.name, channel: artist.name }), Math.max(1, artist.score));
+  }
+  for (const seed of source?.seeds ?? []) {
+    bump(genreOf({ title: seed.title, channel: seed.channel }), 3);
+  }
+  for (const ch of source?.tasteProfile?.topChannels ?? []) {
+    bump(genreOf({ title: ch.name, channel: ch.name }), ch.count);
+  }
+  for (const kw of source?.tasteProfile?.topKeywords ?? []) {
+    bump(genreOf({ title: kw.word, channel: '' }), kw.weight);
+  }
+  for (const t of source?.recentTracks ?? []) {
+    bump(genreOf(t), 2);
+  }
+
+  const ranked = Array.from(scores.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([g]) => g);
+
+  const selected: string[] = [];
+  for (const g of ranked) {
+    if (selected.length >= 4) break;
+    if (!selected.includes(g)) selected.push(g);
+  }
+  for (const g of FALLBACK_GENRE_ORDER) {
+    if (selected.length >= 4) break;
+    if (!selected.includes(g)) selected.push(g);
+  }
+
+  return [
+    SIMPLE_BAR_CHIPS[0],
+    SIMPLE_BAR_CHIPS[1],
+    ...selected.map((g) => GENRE_CHIP_CATALOG[g]),
+    SIMPLE_BAR_CHIPS[SIMPLE_BAR_CHIPS.length - 1]
+  ];
+}
 
 export function formatSimpleClock(totalSec: number): string {
   if (!Number.isFinite(totalSec) || totalSec <= 0) return '00:00';
@@ -90,12 +174,14 @@ export interface SimpleBoothViewProps {
   queueCount: number;
   pendingRequestsCount: number;
   activeBarChip: SimpleBarChipId;
+  barChips?: ReadonlyArray<SimpleBarChip>;
   barChipBusy?: boolean;
   masterCanvasRef: RefObject<HTMLCanvasElement | null>;
   previewSlot?: ReactNode;
   pulsoSlot?: ReactNode;
   searchContent: ReactNode;
   localContent: ReactNode;
+  suggestionsContent?: ReactNode;
   queueContent: ReactNode;
   requestsContent: ReactNode;
   onTogglePlay: () => void;
@@ -196,12 +282,14 @@ export function SimpleBoothView({
   queueCount,
   pendingRequestsCount,
   activeBarChip,
+  barChips = SIMPLE_BAR_CHIPS,
   barChipBusy = false,
   masterCanvasRef,
   previewSlot,
   pulsoSlot,
   searchContent,
   localContent,
+  suggestionsContent,
   queueContent,
   requestsContent,
   onTogglePlay,
@@ -212,11 +300,12 @@ export function SimpleBoothView({
   onRetryActive,
   onSelectBarChip
 }: SimpleBoothViewProps): ReactElement {
-  const [libraryTab, setLibraryTab] = useState<'youtube' | 'local'>('youtube');
+  const [libraryTab, setLibraryTab] = useState<'youtube' | 'local' | 'suggestions'>('youtube');
   const [rightTab, setRightTab] = useState<'queue' | 'requests'>('queue');
   const idPrefix = useId();
   const youtubeTabRef = useRef<HTMLButtonElement | null>(null);
   const localTabRef = useRef<HTMLButtonElement | null>(null);
+  const suggestionsTabRef = useRef<HTMLButtonElement | null>(null);
   const queueTabRef = useRef<HTMLButtonElement | null>(null);
   const requestsTabRef = useRef<HTMLButtonElement | null>(null);
 
@@ -240,17 +329,35 @@ export function SimpleBoothView({
     }
   };
 
+  const onLibraryTabKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    prev: () => void,
+    prevRef: RefObject<HTMLButtonElement | null>,
+    next: () => void,
+    nextRef: RefObject<HTMLButtonElement | null>
+  ): void => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      prev();
+      prevRef.current?.focus();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      next();
+      nextRef.current?.focus();
+    }
+  };
+
   return (
     <main
       aria-label="Vista sencilla"
-      className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,64fr)_minmax(310px,36fr)]"
+      className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,64fr)_minmax(310px,36fr)]"
     >
-      {/* Left Column (~64%): Sonando ahora + Buscador */}
-      <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
+      {/* Left Column (~64%): Sonando ahora + Buscador/Sugeridas */}
+      <div className="flex min-h-0 min-w-0 flex-col gap-3">
         {/* Card: Sonando ahora */}
         <section
           aria-label="Sonando ahora"
-          className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface p-3"
+          className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface p-3.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -411,16 +518,16 @@ export function SimpleBoothView({
           </div>
         </section>
 
-        {/* Search & local files area */}
+        {/* Search, local files & suggestions area */}
         <section
           aria-label="Buscar música"
-          className="flex min-h-0 flex-1 flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface p-3"
+          className="flex min-h-0 flex-1 flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface p-3.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div
               role="tablist"
               aria-label="Origen de música"
-              className="flex items-center gap-1 rounded-lg border border-white/[0.06] bg-ground p-0.5"
+              className="flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.06] bg-ground p-0.5"
             >
               <button
                 ref={youtubeTabRef}
@@ -431,7 +538,15 @@ export function SimpleBoothView({
                 aria-controls={`${idPrefix}-panel-youtube`}
                 tabIndex={libraryTab === 'youtube' ? 0 : -1}
                 onClick={() => setLibraryTab('youtube')}
-                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('local'), localTabRef)}
+                onKeyDown={(e) =>
+                  onLibraryTabKeyDown(
+                    e,
+                    () => setLibraryTab('suggestions'),
+                    suggestionsTabRef,
+                    () => setLibraryTab('local'),
+                    localTabRef
+                  )
+                }
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                   libraryTab === 'youtube' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
                 }`}
@@ -448,13 +563,46 @@ export function SimpleBoothView({
                 aria-controls={`${idPrefix}-panel-local`}
                 tabIndex={libraryTab === 'local' ? 0 : -1}
                 onClick={() => setLibraryTab('local')}
-                onKeyDown={(e) => onTabKeyDown(e, () => setLibraryTab('youtube'), youtubeTabRef)}
+                onKeyDown={(e) =>
+                  onLibraryTabKeyDown(
+                    e,
+                    () => setLibraryTab('youtube'),
+                    youtubeTabRef,
+                    () => setLibraryTab('suggestions'),
+                    suggestionsTabRef
+                  )
+                }
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                   libraryTab === 'local' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
                 }`}
               >
                 <FolderOpen className="h-3.5 w-3.5" />
                 Archivos del PC
+              </button>
+              <button
+                ref={suggestionsTabRef}
+                id={`${idPrefix}-tab-suggestions`}
+                type="button"
+                role="tab"
+                aria-selected={libraryTab === 'suggestions'}
+                aria-controls={`${idPrefix}-panel-suggestions`}
+                tabIndex={libraryTab === 'suggestions' ? 0 : -1}
+                onClick={() => setLibraryTab('suggestions')}
+                onKeyDown={(e) =>
+                  onLibraryTabKeyDown(
+                    e,
+                    () => setLibraryTab('local'),
+                    localTabRef,
+                    () => setLibraryTab('youtube'),
+                    youtubeTabRef
+                  )
+                }
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                  libraryTab === 'suggestions' ? 'bg-raised-2 text-ink' : 'text-muted hover:text-ink-soft'
+                }`}
+              >
+                <Lightbulb className="h-3.5 w-3.5" />
+                Sugeridas
               </button>
             </div>
           </div>
@@ -464,14 +612,14 @@ export function SimpleBoothView({
               id={`${idPrefix}-panel-youtube`}
               role="tabpanel"
               aria-labelledby={`${idPrefix}-tab-youtube`}
-              className="flex min-h-0 flex-1 flex-col gap-2"
+              className="flex min-h-0 flex-1 flex-col gap-2.5"
             >
               <div
                 role="group"
                 aria-label="Géneros y listas rápidas"
                 className="flex flex-wrap items-center gap-1.5"
               >
-                {SIMPLE_BAR_CHIPS.map((chip) => {
+                {barChips.map((chip) => {
                   const selected = activeBarChip === chip.id;
                   return (
                     <button
@@ -493,7 +641,7 @@ export function SimpleBoothView({
               </div>
               <div className="min-h-0 flex-1">{searchContent}</div>
             </div>
-          ) : (
+          ) : libraryTab === 'local' ? (
             <div
               id={`${idPrefix}-panel-local`}
               role="tabpanel"
@@ -502,6 +650,19 @@ export function SimpleBoothView({
             >
               {localContent}
             </div>
+          ) : (
+            <div
+              id={`${idPrefix}-panel-suggestions`}
+              role="tabpanel"
+              aria-labelledby={`${idPrefix}-tab-suggestions`}
+              className="min-h-0 flex-1"
+            >
+              {suggestionsContent ?? (
+                <p className="px-2 py-4 text-xs text-muted">
+                  Las sugerencias aparecerán a medida que suene música.
+                </p>
+              )}
+            </div>
           )}
         </section>
       </div>
@@ -509,7 +670,7 @@ export function SimpleBoothView({
       {/* Right Column (~36%): Qué sigue */}
       <aside
         aria-label="Qué sigue"
-        className="flex min-h-0 min-w-0 flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface p-3"
+        className="flex min-h-0 min-w-0 flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-surface p-3.5"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-ink">Qué sigue</h2>

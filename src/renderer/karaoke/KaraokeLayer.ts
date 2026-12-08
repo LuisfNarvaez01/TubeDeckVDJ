@@ -99,11 +99,17 @@ export class KaraokeLayer {
     return this.floating.length;
   }
 
-  draw(ctx: CanvasRenderingContext2D, nowMs: number, w: number, h: number): boolean {
+  draw(
+    ctx: CanvasRenderingContext2D,
+    nowMs: number,
+    w: number,
+    h: number,
+    safeCtx?: { promoVisible?: boolean; qrVisible?: boolean }
+  ): boolean {
     this.lastMs = nowMs;
     let drew = false;
     const snap = this.snap;
-    if (snap?.flags.lyrics && this.lyricMs !== null) drew = this.drawLyrics(ctx, w, h) || drew;
+    if (snap?.flags.lyrics && this.lyricMs !== null) drew = this.drawLyrics(ctx, w, h, safeCtx) || drew;
     if (snap) {
       drew = this.drawSinger(ctx, nowMs, w, h, snap) || drew;
       drew = this.drawVoting(ctx, w, h, snap) || drew;
@@ -123,12 +129,24 @@ export class KaraokeLayer {
     ctx.fill();
   }
 
-  private drawLyrics(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
-    const win = lyricWindow(this.lines, this.lyricMs ?? 0);
+  private drawLyrics(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    safeCtx?: { promoVisible?: boolean; qrVisible?: boolean }
+  ): boolean {
+    const tMs = this.lyricMs ?? 0;
+    const win = lyricWindow(this.lines, tMs);
     if (!win.current && !win.next) return false;
 
+    const firstNonEmpty = this.lines.find((l) => l.text.trim().length > 0);
+    const leadMs = firstNonEmpty ? firstNonEmpty.timeMs - tMs : -1;
+    const showIntroDots = Boolean(
+      firstNonEmpty && firstNonEmpty.timeMs > 4000 && tMs >= 0 && leadMs > 0 && !win.current
+    );
+
     const style = this.lyricStyle;
-    const safe = computeLyricSafeBox(w, h);
+    const safe = computeLyricSafeBox(w, h, safeCtx);
     if (safe.maxBoxW < 160 || h - safe.safeTop - safe.safeBottom < 190) return false;
     const scale = style.size === 'sm' ? 0.82 : style.size === 'lg' ? 1.16 : 1;
     const modeScale = style.mode === 'compacto' ? 0.82 : style.mode === 'cine' ? 0.92 : 1;
@@ -158,8 +176,13 @@ export class KaraokeLayer {
 
     const lineGap = Math.round(curFontPx * 1.18);
     const nextGap = curLines.length > 0 && nextLines.length > 0 ? Math.round(nextFontPx * 1.25) : 0;
-    const contentH = curLines.length * lineGap + (nextLines.length > 0 ? nextGap + Math.round(nextFontPx * 0.4) : 0);
-    const boxH = Math.min(h - safe.safeTop - safe.safeBottom, Math.max(76, padY * 2 + contentH + 20));
+    const introDotsH = showIntroDots ? 24 : 0;
+    const contentH =
+      curLines.length * lineGap +
+      (nextLines.length > 0 ? nextGap + Math.round(nextFontPx * 0.4) : 0) +
+      introDotsH;
+    const minBoxH = showIntroDots ? 88 : 76;
+    const boxH = Math.min(h - safe.safeTop - safe.safeBottom, Math.max(minBoxH, padY * 2 + contentH + 20));
 
     const widestText = Math.max(nextW, ...curWidths, 180);
     const boxW =
@@ -227,7 +250,7 @@ export class KaraokeLayer {
         ctx.strokeText(line, cx, cursorY, maxTextW);
       }
 
-      const useSweep = !this.reduced && (style.mode === 'clasico' || style.mode === 'escenario');
+      const useSweep = !this.reduced && style.mode === 'clasico';
       if (useSweep) {
         ctx.fillStyle = 'rgba(248, 250, 252, 0.36)';
         ctx.fillText(line, cx, cursorY, maxTextW);
@@ -259,8 +282,28 @@ export class KaraokeLayer {
       cursorY += lineGap;
     }
 
+    if (showIntroDots) {
+      const totalDots = 4;
+      const litDots = leadMs > 4000 ? totalDots : Math.max(1, Math.min(totalDots, Math.ceil(leadMs / 1000)));
+      const dotsY = boxY + padY + 8;
+      const spacing = 16;
+      for (let d = 0; d < totalDots; d += 1) {
+        const dotX = cx + (d - (totalDots - 1) / 2) * spacing;
+        const active = d < litDots;
+        ctx.fillStyle = active ? accentHex : 'rgba(248, 250, 252, 0.25)';
+        ctx.beginPath();
+        ctx.arc(dotX, dotsY, active ? 4 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     if (nextLines.length > 0) {
-      const nextY = curLines.length > 0 ? cursorY + Math.round(nextFontPx * 0.12) : boxY + boxH / 2;
+      const nextY =
+        curLines.length > 0
+          ? cursorY + Math.round(nextFontPx * 0.12)
+          : showIntroDots
+            ? boxY + padY + 34
+            : boxY + boxH / 2;
       ctx.font = nextFont;
       if (style.backdrop === 'outline') {
         ctx.lineJoin = 'round';
