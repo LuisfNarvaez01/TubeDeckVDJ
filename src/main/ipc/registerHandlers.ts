@@ -232,6 +232,7 @@ function buildEndpoints(
     return {
       videoId: resolved.videoId,
       mode: 'dash-split',
+      ...(resolved.muxedUrl ? { muxedUrl: proxy.buildLocalUrl(resolved.videoId, 'muxed') } : {}),
       videoUrl: proxy.buildLocalUrl(resolved.videoId, 'video'),
       audioUrl: proxy.buildLocalUrl(resolved.videoId, 'audio'),
       videoQualityUrls,

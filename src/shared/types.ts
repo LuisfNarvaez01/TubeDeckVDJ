@@ -92,6 +92,7 @@ export interface ResolvedStream {
 export interface DeckStreamEndpoints {
   videoId: string;
   mode: StreamMode;
+  /** Also populated on `dash-split` when YouTube offers a muxed fallback (typically 360p MP4). */
   muxedUrl?: string;
   videoUrl?: string;
   audioUrl?: string;
@@ -99,6 +100,20 @@ export interface DeckStreamEndpoints {
   sourceType?: 'youtube' | 'local';
   mediaKind?: 'video' | 'audio';
   expiresAtMs: number;
+}
+
+export type SyncDegradationReason =
+  | 'slow-network'
+  | 'muxed-fallback'
+  | 'video-hidden'
+  | 'local-recommended';
+
+export interface SyncDegradationEntry {
+  at: number;
+  videoId: string;
+  title: string;
+  reason: SyncDegradationReason;
+  detail: string;
 }
 
 export interface HotCue {

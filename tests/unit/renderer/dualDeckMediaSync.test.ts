@@ -198,5 +198,78 @@ describe('DualDeckMediaSync', () => {
     expect(localAud.audioSourceEl).toBe(audioEl);
     expect(sync.getMediaKind()).toBe('audio');
   });
+
+  it('switches to muxed during load() when dash-split video fails to arrive, and never switches audio mid-playback', async () => {
+    const audioEl = createFakeMediaElement('audio') as HTMLAudioElement;
+    const videoEl = createFakeMediaElement('video') as HTMLVideoElement;
+    // Simulate DASH video element stalling at readyState=0 on load
+    Object.defineProperty(videoEl, 'readyState', { value: 0, writable: true });
+    const onMuxedFallback = vi.fn();
+    const sync = new DualDeckMediaSync('A', { audioEl, videoEl });
+
+    const loaded = await sync.load({
+      mode: 'dash-split',
+      videoUrl: 'http://127.0.0.1:9999/stream/abc12345678/video?token=t',
+      audioUrl: 'http://127.0.0.1:9999/stream/abc12345678/audio?token=t',
+      muxedUrl: 'http://127.0.0.1:9999/stream/abc12345678/muxed?token=t',
+      loadTimeoutMs: 20,
+      onMuxedFallback
+    });
+
+    expect(sync.getMode()).toBe('muxed');
+    expect(loaded.audioSourceEl).toBe(videoEl);
+    expect(videoEl.src).toContain('/muxed');
+    expect(onMuxedFallback).toHaveBeenCalledTimes(1);
+
+    // Once playback starts in dash-split, audio source is NEVER replaced even if video degrades
+    const audioEl2 = createFakeMediaElement('audio') as HTMLAudioElement;
+    const videoEl2 = createFakeMediaElement('video') as HTMLVideoElement;
+    const onSyncDegraded = vi.fn();
+    const sync2 = new DualDeckMediaSync('B', { audioEl: audioEl2, videoEl: videoEl2 });
+    const originalAudioSrc = 'http://127.0.0.1:9999/stream/xyz98765432/audio?token=t';
+    await sync2.load({
+      mode: 'dash-split',
+      videoUrl: 'http://127.0.0.1:9999/stream/xyz98765432/video?token=t',
+      audioUrl: originalAudioSrc,
+      muxedUrl: 'http://127.0.0.1:9999/stream/xyz98765432/muxed?token=t',
+      videoQualityUrls: {
+        '720p': 'http://127.0.0.1:9999/stream/xyz98765432/video?token=t&quality=720p',
+        '480p': 'http://127.0.0.1:9999/stream/xyz98765432/video?token=t&quality=480p'
+      },
+      onSyncDegraded
+    });
+    await sync2.play();
+
+    // Simulate slow buffering lag (readyState < 3 and drift > 0.35s) while video creeps slowly
+    (videoEl2 as unknown as { readyState: number }).readyState = 2;
+    audioEl2.currentTime = 1.0;
+    videoEl2.currentTime = 0.5;
+    expect(sync2.checkVideoHealth(1000)).toBe('ok');
+
+    audioEl2.currentTime = 3.8;
+    videoEl2.currentTime = 2.5;
+    expect(sync2.checkVideoHealth(3600)).toBe('kicked');
+    expect(audioEl2.src).toBe(originalAudioSrc);
+
+    audioEl2.currentTime = 6.5;
+    videoEl2.currentTime = 5.0;
+    expect(sync2.checkVideoHealth(6200)).toBe('downgraded');
+    expect(sync2.getActiveQuality()).toBe('480p');
+    expect(audioEl2.src).toBe(originalAudioSrc);
+
+    // Still lagging after downgrade -> hides video, keeps audio untouched and playing
+    audioEl2.currentTime = 6.7;
+    videoEl2.currentTime = 5.1;
+    expect(sync2.checkVideoHealth(6300)).toBe('ok');
+
+    audioEl2.currentTime = 9.4;
+    videoEl2.currentTime = 7.0;
+    expect(sync2.checkVideoHealth(9000)).toBe('hide-video');
+    expect(sync2.isVideoHidden()).toBe(true);
+    expect(sync2.getMode()).toBe('dash-split');
+    expect(audioEl2.src).toBe(originalAudioSrc);
+    expect(audioEl2.paused).toBe(false);
+    expect(onSyncDegraded).toHaveBeenCalledWith('hide-video', expect.any(String));
+  });
 });
 

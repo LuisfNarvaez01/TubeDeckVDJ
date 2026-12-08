@@ -471,6 +471,8 @@ export function App(): ReactElement {
   });
   /** A deck that could not be recovered counts as "ended" so Automix moves on. */
   const stallEndedRef = useRef<Record<DeckId, boolean>>({ A: false, B: false });
+  /** Temporarily hides lagging DASH video on Screen 2 while keeping audio intact. */
+  const videoHiddenRef = useRef<Record<DeckId, boolean>>({ A: false, B: false });
   const recentLoggedRef = useRef<Record<DeckId, string>>({ A: '', B: '' });
   const recoverStallRef = useRef<(deck: DeckId, atSec: number) => void>(() => {});
   const keyFrameBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
@@ -965,6 +967,11 @@ export function App(): ReactElement {
           useLibraryStore.setState({ automixSourceMode: mode });
         }
       });
+      void api.getSetting?.<boolean>('avoidSlowYouTube', false).then((res) => {
+        if (res?.success && typeof res.data === 'boolean') {
+          useSettingsStore.setState({ avoidSlowYouTube: res.data });
+        }
+      });
       const refreshCached = (): void => {
         void api.getCachedTracks?.().then((res) => {
           if (res?.success) useLibraryStore.getState().setCachedTracks(res.data);
@@ -1081,7 +1088,10 @@ export function App(): ReactElement {
       }
       const seq = (loadSeqRef.current[deck] += 1);
       stallEndedRef.current[deck] = false;
+      videoHiddenRef.current[deck] = false;
       const isStale = (): boolean => loadSeqRef.current[deck] !== seq;
+      const loadStartedMs = Date.now();
+      let degradedThisLoad = false;
       liveRgbRef.current[deck] = [];
       autoGainEmaRef.current[deck] = 0.42;
 
@@ -1129,6 +1139,29 @@ export function App(): ReactElement {
             const st = useSettingsStore.getState();
             st.setActiveDeckQuality(deck, tier);
             st.setQualityNotice(`Deck ${deck}: ${reason}`);
+          },
+          onMuxedFallback: (reason) => {
+            degradedThisLoad = true;
+            const st = useSettingsStore.getState();
+            st.setActiveDeckQuality(deck, null);
+            st.setQualityNotice(`Deck ${deck}: ${reason}`);
+            st.setSlowNetworkDetected(true);
+            st.addSyncDegradation({
+              videoId: track.videoId,
+              title: track.title,
+              reason: 'muxed-fallback',
+              detail: `Deck ${deck}: ${reason}`
+            });
+          },
+          onSyncDegraded: (kind, detail) => {
+            const st = useSettingsStore.getState();
+            st.setSlowNetworkDetected(true);
+            st.addSyncDegradation({
+              videoId: track.videoId,
+              title: track.title,
+              reason: kind === 'hide-video' ? 'video-hidden' : 'slow-network',
+              detail: `Deck ${deck}: ${detail}`
+            });
           }
         });
 
@@ -1140,6 +1173,17 @@ export function App(): ReactElement {
       let lastError = 'La canción no respondió a tiempo.';
       for (let attempt = 1; attempt <= LOAD_ATTEMPTS; attempt += 1) {
         if (attempt > 1) {
+          if (!isLocal) {
+            degradedThisLoad = true;
+            const st = useSettingsStore.getState();
+            st.setSlowNetworkDetected(true);
+            st.addSyncDegradation({
+              videoId: track.videoId,
+              title: track.title,
+              reason: 'slow-network',
+              detail: `Deck ${deck}: reintento ${attempt}/${LOAD_ATTEMPTS} por respuesta lenta`
+            });
+          }
           useSettingsStore.getState().setQualityNotice(`Deck ${deck}: reintentando la canción (${attempt}/${LOAD_ATTEMPTS})`);
           await new Promise((r) => window.setTimeout(r, LOAD_RETRY_PAUSE_MS * (attempt - 1)));
           if (isStale()) throw new DeckLoadSupersededError(deck);
@@ -1175,6 +1219,16 @@ export function App(): ReactElement {
         throw new Error(message);
       }
       if (useSettingsStore.getState().qualityNotice?.includes('reintentando')) useSettingsStore.getState().setQualityNotice(null);
+      if (
+        !isLocal &&
+        !degradedThisLoad &&
+        Date.now() - loadStartedMs < 3500 &&
+        decks[deck].getMode() === 'dash-split' &&
+        !videoHiddenRef.current.A &&
+        !videoHiddenRef.current.B
+      ) {
+        useSettingsStore.getState().setSlowNetworkDetected(false);
+      }
       if (isStale()) throw new DeckLoadSupersededError(deck);
       queueEngineRef.current.recordPlayed(track.videoId, track.title);
       useLibraryStore.getState().markTrackPlayed(track.videoId);
@@ -1249,10 +1303,11 @@ export function App(): ReactElement {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let last = '';
     const warm = () => {
+      const slow = useSettingsStore.getState().slowNetworkDetected;
       const ids = useLibraryStore
         .getState()
         .queue.filter((q) => q.status === 'pending' && q.track.source !== 'local')
-        .slice(0, 6)
+        .slice(0, slow ? 3 : 6)
         .map((q) => q.track.videoId);
       const key = ids.join(',');
       if (key === last) return;
@@ -1264,8 +1319,23 @@ export function App(): ReactElement {
       if (timer) clearTimeout(timer);
       timer = setTimeout(warm, 250);
     });
+    let prevSlow = useSettingsStore.getState().slowNetworkDetected;
+    const unsubSlow = useSettingsStore.subscribe((st) => {
+      if (st.slowNetworkDetected && !prevSlow) {
+        const ids = useLibraryStore
+          .getState()
+          .queue.filter((q) => q.status === 'pending' && q.track.source !== 'local')
+          .slice(0, 3)
+          .map((q) => q.track.videoId);
+        if (ids.length > 0) {
+          window.tubedeckAPI?.warmStreams?.(ids, 'front');
+        }
+      }
+      prevSlow = st.slowNetworkDetected;
+    });
     return () => {
       unsub();
+      unsubSlow();
       if (timer) clearTimeout(timer);
     };
   }, []);
@@ -1375,7 +1445,13 @@ export function App(): ReactElement {
           const s = syncs[id];
           if (!s.isPaused()) {
             s.syncDrift(now);
-            s.checkVideoHealth(now);
+            const health = s.checkVideoHealth(now);
+            if (health === 'hide-video' && !videoHiddenRef.current[id]) {
+              videoHiddenRef.current[id] = true;
+              const st = useSettingsStore.getState();
+              st.setQualityNotice(`Deck ${id}: Video pausado por red lenta (audio estable)`);
+              st.setSlowNetworkDetected(true);
+            }
             void cueCtrls?.[id].checkLoopBoundary(s.getCurrentTime());
           } else if (s.isEnded()) {
             s.checkVideoHealth(now); // stops a picture that would otherwise keep running alone
@@ -1767,7 +1843,7 @@ export function App(): ReactElement {
                   outroTriggerSec: Math.min(lib.automixFadeDurationSec, 12),
                   autoRadioEnabled: requestsOnly ? false : lib.autoRadioEnabled,
                   fadeType: lib.automixFadeType,
-                  sourceMode: lib.automixSourceMode,
+                  sourceMode: useSettingsStore.getState().avoidSlowYouTube ? 'local' : lib.automixSourceMode,
                   onlyRequests: requestsOnly,
                   pulsoEnabled: pulsoSt.enabled,
                   energyProfile: pulsoSt.energyProfile,
@@ -1870,7 +1946,9 @@ export function App(): ReactElement {
         const domSt = stDecks[domDeck];
         const domBpm = domSt.bpm ?? 120;
         const bands = fxPipelineRef.current.extractAudioBands(dsp?.getMasterAnalyser() ?? null);
-        const domVideoEl = syncs?.[domDeck].getVideoElement() ?? null;
+        const hideA = videoHiddenRef.current.A;
+        const hideB = videoHiddenRef.current.B;
+        const domVideoEl = (domDeck === 'A' ? hideA : hideB) ? null : (syncs?.[domDeck].getVideoElement() ?? null);
         const isAudioOnlyActive = Boolean(
           domSt.track &&
             (domSt.track.mediaKind === 'audio' ||
@@ -1916,8 +1994,8 @@ export function App(): ReactElement {
         compositorRef.current.renderFrame({
           mix: effectiveVideoMix,
           transition: stSettings.transition,
-          videoA: syncs?.A.getVideoElement() ?? null,
-          videoB: syncs?.B.getVideoElement() ?? null,
+          videoA: hideA ? null : (syncs?.A.getVideoElement() ?? null),
+          videoB: hideB ? null : (syncs?.B.getVideoElement() ?? null),
           overlayCanvas: ovCanvas,
           videoRect: overlayCompRef.current.getVideoInsetRect(),
           timeSec: now / 1000,
@@ -3564,7 +3642,25 @@ export function App(): ReactElement {
           )}
         </div>
       ) : null}
-      <NetworkBanner status={network.status} onRecheck={network.recheck} />
+      <NetworkBanner
+        status={network.status}
+        onRecheck={network.recheck}
+        slowNetwork={settings.slowNetworkDetected}
+        avoidSlowYouTube={settings.avoidSlowYouTube}
+        onToggleAvoidSlowYouTube={(enabled) => {
+          settings.setAvoidSlowYouTube(enabled);
+          if (enabled) {
+            settings.addSyncDegradation({
+              videoId: 'automix',
+              title: 'Automix',
+              reason: 'local-recommended',
+              detail: 'Automix cambiado a música local por red lenta'
+            });
+          } else {
+            settings.setSlowNetworkDetected(false);
+          }
+        }}
+      />
 
       <YouTubeBlockedBanner
         status={ytAccess.status}

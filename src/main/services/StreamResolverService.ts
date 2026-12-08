@@ -195,23 +195,27 @@ function selectBestFormats(videoId: string, info: YtDlpInfoJson): ResolvedStream
       videoCandidates.find((f) => (f.height ?? 0) >= 420 && (f.height ?? 0) <= 599) ??
       videoCandidates[0];
     const primaryAudio = audioCandidates[0];
+    const muxedFallback = muxedCandidates[0]?.url ? muxedCandidates[0] : undefined;
 
     const allUrls = [
       primaryVideo.url,
       primaryAudio.url,
+      muxedFallback?.url,
       ...Object.values(videoVariants).map((v) => v.url)
     ];
 
     return {
       videoId,
       mode: 'dash-split',
+      ...(muxedFallback?.url ? { muxedUrl: muxedFallback.url } : {}),
       videoUrl: primaryVideo.url!,
       audioUrl: primaryAudio.url!,
       videoVariants,
       expiresAtMs: extractExpireMs(allUrls),
       mimeTypes: {
         video: formatMime(primaryVideo, 'video'),
-        audio: formatMime(primaryAudio, 'audio')
+        audio: formatMime(primaryAudio, 'audio'),
+        ...(muxedFallback?.url ? { muxed: formatMime(muxedFallback, 'muxed') } : {})
       }
     };
   }

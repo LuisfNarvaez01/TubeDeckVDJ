@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   DeckId,
   DisplayInfo,
+  SyncDegradationEntry,
   UpdateStatus,
   VideoQualityPreference,
   VideoQualityTier,
@@ -25,6 +26,9 @@ interface SettingsStore {
   videoQuality: VideoQualityPreference;
   activeDeckQuality: Record<DeckId, VideoQualityTier | null>;
   qualityNotice: string | null;
+  avoidSlowYouTube: boolean;
+  slowNetworkDetected: boolean;
+  syncDegradationLog: SyncDegradationEntry[];
   ytDlpStatus: YtDlpStatus;
   overlayConfig: OverlayConfig;
   videoMode: VideoCrossfaderMode;
@@ -47,6 +51,10 @@ interface SettingsStore {
   setVideoQuality: (q: VideoQualityPreference) => void;
   setActiveDeckQuality: (deck: DeckId, tier: VideoQualityTier | null) => void;
   setQualityNotice: (msg: string | null) => void;
+  setAvoidSlowYouTube: (enabled: boolean) => void;
+  setSlowNetworkDetected: (detected: boolean) => void;
+  addSyncDegradation: (entry: Omit<SyncDegradationEntry, 'at'> & { at?: number }) => void;
+  clearSyncDegradationLog: () => void;
   setYtDlpStatus: (status: YtDlpStatus) => void;
   setOverlayConfig: (cfg: OverlayConfig) => void;
   setBassGlowEnabled: (enabled: boolean) => void;
@@ -73,6 +81,9 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
   videoQuality: 'auto',
   activeDeckQuality: { A: null, B: null },
   qualityNotice: null,
+  avoidSlowYouTube: false,
+  slowNetworkDetected: false,
+  syncDegradationLog: [],
   ytDlpStatus: { available: false, binaryPath: null, downloading: false, error: null },
   overlayConfig: createDefaultOverlayConfig(),
   videoMode: 'linked',
@@ -98,6 +109,19 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
       activeDeckQuality: { ...state.activeDeckQuality, [deck]: tier }
     })),
   setQualityNotice: (qualityNotice) => set({ qualityNotice }),
+  setAvoidSlowYouTube: (avoidSlowYouTube) => {
+    set({ avoidSlowYouTube });
+    void window.tubedeckAPI?.setSetting?.('avoidSlowYouTube', avoidSlowYouTube);
+  },
+  setSlowNetworkDetected: (slowNetworkDetected) => set({ slowNetworkDetected }),
+  addSyncDegradation: (entry) =>
+    set((state) => ({
+      syncDegradationLog: [
+        { ...entry, at: entry.at ?? Date.now() },
+        ...state.syncDegradationLog
+      ].slice(0, 20)
+    })),
+  clearSyncDegradationLog: () => set({ syncDegradationLog: [] }),
   setYtDlpStatus: (ytDlpStatus) => set({ ytDlpStatus }),
   setOverlayConfig: (overlayConfig) => set({ overlayConfig }),
   setBassGlowEnabled: (enabled) =>
