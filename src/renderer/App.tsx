@@ -533,6 +533,7 @@ export function App(): ReactElement {
     B: new BpmAndWaveformEngine()
   });
   const energySamplesRef = useRef<Record<DeckId, number[]>>({ A: [], B: [] });
+  const energySampleTimesRef = useRef<Record<DeckId, number[]>>({ A: [], B: [] });
   const liveRgbRef = useRef<Record<DeckId, RgbWaveSample[]>>({ A: [], B: [] });
   const autoGainEmaRef = useRef<Record<DeckId, number>>({ A: 0.42, B: 0.42 });
   const brakeTimersRef = useRef<Record<DeckId, number | null>>({ A: null, B: null });
@@ -888,7 +889,24 @@ export function App(): ReactElement {
         dsp.setDeckFx(d, 'echo', echo.enabled, echo.wet, deck.bpm, echo.beatDiv);
       }
     });
-    return () => { unsubMixer(); unsubDeck(); };
+    usePulsoStore.getState().registerTandaHandlers({
+      holdCurrentGenre: () => {
+        const tanda = queueEngineRef.current.holdCurrentGenre();
+        usePulsoStore.getState().setTandaStatus(tanda);
+      },
+      forceNextTandaGenre: () => {
+        const tanda = queueEngineRef.current.forceNextTandaGenre();
+        usePulsoStore.getState().setTandaStatus(tanda);
+      }
+    });
+    return () => {
+      unsubMixer();
+      unsubDeck();
+      usePulsoStore.getState().registerTandaHandlers({
+        holdCurrentGenre: null,
+        forceNextTandaGenre: null
+      });
+    };
   }, [resetActivePulsoTransitionDsp]);
 
   const planDeckTransition = useCallback((fromDeck: DeckId, toDeck: DeckId) => {
@@ -899,6 +917,7 @@ export function App(): ReactElement {
       artists: decks[deck].track?.artists,
       bpm: decks[deck].bpm,
       bpmConfidence: decks[deck].bpmConfidence ?? null,
+      beatAnchorSec: decks[deck].beatAnchorSec,
       musicalKey: decks[deck].musicalKey
     });
     return planPulsoTransition(input(fromDeck), input(toDeck), {
@@ -1297,6 +1316,7 @@ export function App(): ReactElement {
         trackDuration
       );
       energySamplesRef.current[deck] = [];
+      energySampleTimesRef.current[deck] = [];
       onsetRef.current[deck] = [];
       chromaRef.current[deck].reset();
 
@@ -1422,6 +1442,10 @@ export function App(): ReactElement {
             if (cAnim.pulsoStrategy === 'eq-swap') {
               dsp.setEq(cAnim.fromDeck, 'low', curve.outLowDb);
               dsp.setEq(cAnim.toDeck, 'low', curve.inLowDb);
+            } else if (cAnim.pulsoStrategy === 'reg-bass-swap') {
+              dsp.setEq(cAnim.fromDeck, 'low', curve.outLowDb);
+              dsp.setEq(cAnim.toDeck, 'low', curve.inLowDb);
+              dsp.setColorFilter(cAnim.fromDeck, curve.outFilter);
             } else if (cAnim.pulsoStrategy === 'filter-sweep') {
               dsp.setColorFilter(cAnim.fromDeck, curve.outFilter);
             } else if (cAnim.pulsoStrategy === 'echo-cut') {
@@ -1543,7 +1567,9 @@ export function App(): ReactElement {
               const analyser = dsp.getDeckAnalyser(id);
               const bands = fxPipelineRef.current.extractAudioBands(analyser);
               const hist = energySamplesRef.current[id];
+              const timeHist = energySampleTimesRef.current[id];
               hist.push(bands.low);
+              timeHist.push(now);
               const deckNow = useDeckStore.getState().decks[id];
               const vidNow = deckNow.track?.videoId;
               if (deckNow.beatAnchorSec === null) {
@@ -1579,15 +1605,37 @@ export function App(): ReactElement {
                 }
               }
               if (hist.length > 250) hist.shift();
-              if (hist.length === 150 && useDeckStore.getState().decks[id].bpmConfidence == null) {
-                const detected = bpmEnginesRef.current[id].estimateBpmFromEnergyHistory(hist, 0.04);
+              if (timeHist.length > 250) timeHist.shift();
+              const shouldReestimateBpm =
+                hist.length >= 150 &&
+                ((hist.length === 150 && useDeckStore.getState().decks[id].bpmConfidence == null) ||
+                  analysisTickRef.current[id] % 600 === 0);
+              if (shouldReestimateBpm) {
+                const dtSec =
+                  timeHist.length >= 2
+                    ? Math.max(
+                        0.025,
+                        Math.min(0.12, (timeHist[timeHist.length - 1] - timeHist[0]) / ((timeHist.length - 1) * 1000))
+                      )
+                    : 0.045;
+                const detected = bpmEnginesRef.current[id].estimateBpmFromEnergyHistory(hist, dtSec);
                 if (detected) {
                   const deckLatest = useDeckStore.getState().decks[id];
-                  const bpm = deckLatest.bpm ?? detected.bpm;
-                  setDeckPatch(id, { bpm, bpmConfidence: bpmConfidenceForEstimate(bpm, detected) });
-                  cueCtrls?.[id].setTrackGrid(bpm, deckLatest.beatAnchorSec, syncs[id].getDuration());
-                  const vid = deckLatest.track?.videoId;
-                  if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm });
+                  const prevConf = deckLatest.bpmConfidence ?? 0;
+                  const nextConf =
+                    deckLatest.bpm != null
+                      ? bpmConfidenceForEstimate(deckLatest.bpm, detected)
+                      : detected.confidence;
+                  if (deckLatest.bpm == null || nextConf > prevConf + 0.05) {
+                    const bpm = deckLatest.bpm ?? detected.bpm;
+                    setDeckPatch(id, {
+                      bpm,
+                      bpmConfidence: deckLatest.bpm != null ? nextConf : detected.confidence
+                    });
+                    cueCtrls?.[id].setTrackGrid(bpm, deckLatest.beatAnchorSec, syncs[id].getDuration());
+                    const vid = deckLatest.track?.videoId;
+                    if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm });
+                  }
                 }
               }
             }
