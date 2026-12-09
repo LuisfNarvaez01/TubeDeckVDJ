@@ -1,4 +1,4 @@
-# Pedidos de canciones por internet · Lantify Música (contrato v1)
+# Pedidos de canciones por internet · Lantify Música (contrato v1.1)
 
 Contrato compartido entre **Proyecta** (`D:\Trabajos\Pantallas`) y **Lantify POS** (`C:\Users\Luis\Desktop\pos-system\pos-system`, Worker `cloud/api-worker`). Cualquier cambio se hace en los dos repos.
 
@@ -62,6 +62,11 @@ Todos JSON, con CORS como el resto del Worker. Errores: `{ error: "texto en espa
 | `POST /v1/music/mine/chat` | cualquier usuario | `{ text, author? }` → `201 ChatMessage` (author = nombre del usuario del POS) |
 | `POST /v1/music/mine/decide` | cualquier usuario | `{ id, action: 'approve' \| 'reject' }` → `202`. Solo sin DJ en cabina (`409` con DJ, `404` ya decidido, `503` PC desconectado). |
 | `PUT /v1/music/mine/autopilot` | ADMIN | `AutopilotRules` → `200 AutopilotRules` (limpio). Se manda al PC al momento y en cada `ready`. |
+| `GET /v1/music/mine/queue` | cualquier usuario | v1.1 · `200 { online, supported, caps, queue: Queue \| null }` (`supported` = PC conectado con `caps` ∋ `ctl`) |
+| `GET /v1/music/mine/search?q=` | cualquier usuario | v1.1 · `{ items: GuestTrack[] }` (la búsqueda de Proyecta; `videoId` = `trackId`) |
+| `POST /v1/music/mine/control` | cualquier usuario (el POS exige el permiso `music`) | v1.1 · `{ id?, action, args?, queueVersion? }` → `CtlResult` (200 ok · 400 `BAD_ARGS` · 404 `NOT_FOUND` · 409 `DJ_LOCKED` / `STALE_QUEUE` / `UNSUPPORTED` · 429 `RATE_LIMIT` · 503 `HOST_OFFLINE` · 504 `timeout`) |
+| `GET/POST /v1/music/mine/flyers`, `PUT/DELETE …/flyers/:id` | cualquier usuario (el POS exige `music`) | v1.1 · flyers de publicidad (ver abajo) |
+| `GET /v1/media/<tenantId>/<sha256>` | público | v1.1 · imagen del flyer, caché inmutable; `404` si el flyer se borró |
 
 ```ts
 // La cabina vista desde la caja. Con DJ en cabina: pending y alerts vacíos (la caja no recibe avisos).
@@ -130,11 +135,11 @@ type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: strin
 
 ## WebSocket de Proyecta
 
-`GET wss://api.lantifypos.com/v1/music/<venueId>/host` (upgrade). Primer mensaje en ≤ 5 s: `{ t:'auth', secret, v:1, app:'proyecta/<versión>' }`. Una sola conexión de host por local (la nueva cierra la vieja con código `4001`).
+`GET wss://api.lantifypos.com/v1/music/<venueId>/host` (upgrade). Primer mensaje en ≤ 5 s: `{ t:'auth', secret, v:1, app:'proyecta/<versión>', caps?: ['ctl','flyers'] }` (`caps`, v1.1: lo que Proyecta sabe hacer; sin `caps` se comporta como v1). Una sola conexión de host por local (la nueva cierra la vieja con código `4001`).
 
 | Dirección | Mensaje | Uso |
 |---|---|---|
-| objeto → PC | `{ t:'ready', chat: ChatMessage[], autopilot: AutopilotRules, googleReview?: GoogleReviewConfig \| null }` | tras autenticar; últimos 50 mensajes, piloto automático vigente y reseña de Google del negocio (3.9.0, opcional; Proyecta la guarda en disco para seguir usándola en LAN sin internet) |
+| objeto → PC | `{ t:'ready', chat: ChatMessage[], autopilot: AutopilotRules, caps: string[], googleReview?: GoogleReviewConfig \| null }` | tras autenticar; últimos 50 mensajes, piloto automático vigente y reseña de Google del negocio (3.9.0, opcional; Proyecta la guarda en disco para seguir usándola en LAN sin internet) |
 | objeto → PC | `{ t:'req', rid, op:'search', q }` | búsqueda del cliente (responder en ≤ 8 s) |
 | objeto → PC | `{ t:'req', rid, op:'request', body, clientKey }` | pedido nuevo; `clientKey` = sha256(ip + client). Desde 3.8.0 `body` puede traer `singer: { name, table? }` (turno para cantar) y la respuesta `201` el mismo `GuestRequestView` con `position` / `ahead` |
 | objeto → PC | `{ t:'react', id, client? }` | (3.8.0) reacción de un huésped; `id` ∈ `clap\|fire\|heart\|mic\|hands\|star\|party\|love`. La nube descarta ids fuera de la lista y aplica 1 cada 2 s por dispositivo; solo llega con `info.karaoke.reactions === true`. Campo opcional `client`: clave opaca del dispositivo (SHA-256 hex del identificador de la nube, 24 caracteres como máximo) para que el PC limite por dispositivo en vez de usar cubos anónimos; si falta, el PC usa el cubo anónimo. Sin respuesta |
@@ -147,6 +152,8 @@ type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: strin
 | PC → objeto | `{ t:'info', info: { venueName, accepting, nowPlaying, upNext?, promo?, karaoke?, googleReview? } }` | cada cambio de canción, de la que sigue o de nombre. `upNext` (26 nov 2026) es la siguiente canción de la cola (`{ title, artist }` o `null`); un PC viejo que no la manda queda en `null`. `promo` y `karaoke` (3.8.0, `PromoCard` / `Karaoke`, ver arriba) y `googleReview` (3.9.0, `GoogleReviewInfo \| null`) también son opcionales y se limpian al guardar. En la nube **solo** viaja la tarjeta (`kind:'card'`): un flyer o cualquier imagen / URL de imagen / `data:` se descarta entero (`promo` queda `null`). El flyer con imagen solo existe en la LAN (`info.promo = { kind:'flyer', id, title? }`, `/api/promo/:id.jpg`) |
 | PC → objeto | `{ t:'chat', text }` | mensaje del DJ (el objeto le pone id, `from:'dj'`, hora y lo guarda) |
 | PC → objeto | `{ t:'desk', desk: { djPresent, pending } }` | solo vinculado a un negocio, cuando cambia. Con DJ, `pending: []` |
+| PC → objeto | `{ t:'queue', … }` · `{ t:'ctlres', … }` · `{ t:'caps', caps }` | v1.1, ver «Control desde la caja y publicidad» |
+| objeto → PC | `{ t:'ctl', … }` · `{ t:'promos', items }` | v1.1, ver «Control desde la caja y publicidad» |
 | PC → objeto | `{ t:'alert', alert: { kind, text } }` | una canción no cargó o se saltó; el objeto la guarda solo sin DJ |
 | ambos | `{ t:'ping' }` / `{ t:'pong' }` | cada 30 s |
 
@@ -169,3 +176,66 @@ Cerrar con `4003` = secreto inválido (Proyecta muestra "Vincula de nuevo"). El 
 ## Chat DJ ↔ POS
 
 Mensajes cortos (≤ 280 caracteres) entre el DJ (Proyecta → botón **Mensajes** de la barra superior, con contador y aviso) y el personal del POS (Lantify → Proyecta, y un aviso en cualquier pantalla de la caja). El objeto guarda los últimos 200. Límite: 20 mensajes por minuto por lado.
+
+## Control desde la caja y publicidad (v1.1)
+
+Cambios que **no rompen v1**: un Proyecta viejo no manda `caps` y la caja oculta los controles ("Actualiza Proyecta a 3.10"). Los mensajes del WebSocket usan el campo `t`, como el resto del contrato.
+
+### Capacidades (`caps`)
+
+Proyecta las anuncia en `auth.caps` (o después con `{ t:'caps', caps }`); la nube las devuelve en `ready.caps`. Valores: `'ctl'` (control remoto), `'flyers'` (publicidad con imagen). Valen **mientras el socket del host está conectado**: al desconectarse se borran, las órdenes pendientes fallan con `HOST_OFFLINE` y la caja desactiva los controles. Sin `ctl`, la nube responde `UNSUPPORTED` sin molestar al PC.
+
+### Órdenes (`ctl`)
+
+Nube → Proyecta: `{ t:'ctl', id:<uuid>, action, args, queueVersion? }`
+
+| `action` | `args` |
+|---|---|
+| `next`, `pause`, `resume` | `{}` |
+| `volume` | `{ level: 0..100 }` |
+| `play` | `{ trackId }` (suena ya; `trackId` = `videoId` de una búsqueda) |
+| `enqueue` | `{ trackId, at: 'next' \| 'end' }` |
+| `remove` | `{ queueId }` — exige `queueVersion` |
+| `move` | `{ queueId, to: int }` — exige `queueVersion` (`to` = índice nuevo, 0 = la siguiente) |
+
+Proyecta → nube: `{ t:'ctlres', id, status:'ok'|'rejected', error?:'DJ_LOCKED'|'STALE_QUEUE'|'NOT_FOUND'|'BAD_ARGS'|'UNSUPPORTED', queueVersion }`
+
+- **Dedupe:** Proyecta recuerda los últimos 200 `id` durante 10 min. Un `id` repetido devuelve el mismo `ctlres` **sin volver a ejecutar**. La nube también lo recuerda y no lo reenvía.
+- `remove` y `move` con un `queueVersion` distinto al vigente → `rejected` / `STALE_QUEUE` (nada cambia).
+- **Candado del DJ:** con "bloquear control remoto" activo, todo `ctl` → `rejected` / `DJ_LOCKED`.
+- **Tiempo:** la nube espera 8 s. Sin respuesta, la caja muestra "Sin respuesta de la cabina" (`status:'timeout'`) y **no reintenta sola**. Proyecta no necesita su propio temporizador.
+- **Límite:** 30 `ctl` por minuto por negocio (`429 RATE_LIMIT`). El POS exige el permiso `music` y audita cada orden.
+
+```ts
+type CtlResult = { id: string; status: 'ok' | 'rejected' | 'timeout'; error?: string; message?: string; queueVersion: number | null };
+```
+
+### Cola (`queue`)
+
+Proyecta → nube, en cada cambio y cada 15 s:
+
+```ts
+{ t:'queue', version: number /* int, sube con cada cambio */, at: number /* epoch ms */, paused: boolean, volume: number /* 0..100 */,
+  nowPlaying: { trackId, title, artist, durationMs, positionMs, startedAt } | null,
+  upNext: { queueId, trackId, title, artist, durationMs, source: 'dj' | 'request' | 'autopilot' | 'lantify' }[] }
+```
+
+La nube guarda la última (máx. 100 filas en `upNext`) y la sirve en `GET /v1/music/mine/queue`; la caja calcula el avance con `positionMs` + el tiempo desde `at`.
+
+### Flyers (`promos`)
+
+- Formato jpg/png/webp, ≤ 2 MB, máx. 1920 px de lado (la caja los reduce en el navegador), máx. **20 activos** por negocio.
+- Se guardan en el KV de la nube con clave `media/<tenant>/<sha256>`; la URL pública es `https://api.lantifypos.com/v1/media/<tenant>/<sha256>` y es permanente mientras el flyer exista (al borrarlo da `404`).
+- Nube → Proyecta (solo si `caps` ∋ `flyers`; al conectar y en cada cambio, lista completa de los activos):
+
+```ts
+{ t:'promos', items: { id: string; title: string /* ≤60 */; text: string /* ≤140 */; imageUrl?: string /* https */;
+                       days: number[] /* 0 = domingo … 6 */; start: 'HH:MM'; end: 'HH:MM'; seconds: number /* 3..60 */ }[] }
+```
+
+- Proyecta guarda cada imagen en caché local; si la imagen falla, muestra una tarjeta de texto. `start > end` cruza la medianoche (ej. 20:00–02:00: cuenta para el día en que empieza). Horas en el huso del negocio (las evalúa Proyecta con su reloj).
+- Es independiente de `info.promo` (la tarjeta de la página del celular, que en la nube nunca lleva imagen).
+
+### googleReview
+
+`googleReview` (3.9.0) pasa tal cual dentro de `info` (limpio: solo `https`) y se devuelve en `GET …/api/info` solo cuando existe (ausente = `null`).

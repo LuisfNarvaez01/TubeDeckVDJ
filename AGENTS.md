@@ -133,7 +133,7 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
   - El micrófono y el puntaje del karaoke.
   - El tono ± (AudioWorklet) en el build instalado.
   - Cómo se ven la letra, las promos y las animaciones en Pantalla 2.
-- **Flyers con imagen en la nube:** hoy solo viaja la tarjeta. Necesita almacenamiento en la nube y el panel en Lantify POS.
+- **Flyers con imagen en la nube:** el lado Lantify ya está (v1.1, 9 dic 2026); falta que Proyecta los muestre: ver `docs/integraciones/BRIEF-3.10-control-lantify.md`.
 - **Tono y quitar voz:** controles en cada deck y en Vista Sencilla desde 3.9.0; validar AudioWorklet en la cabina real.
 - **Animación de salida de la cola:** falta, porque choca con el arrastre para reordenar.
 - **Léxico de géneros del automix:** está escrito a mano, unos 350 artistas. Hay que ajustarlo con datos reales.
@@ -143,6 +143,12 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 ## 9. Bitácora (la más reciente arriba)
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-09 · Claude Code · contrato v1.1 (control desde la caja y flyers) · para Antigravity
+- **Contrato v1.1** en `docs/integraciones/lantify-musica.md` (idéntico en los dos repos; ya incluye `googleReview` de 3.9.0): `caps`, `ctl`/`ctlres`, `queue`, `promos` y los flyers con imagen. Los marcos usan `t`.
+- **Lantify ya hecho:** nube (`music.ts`, `0042_music_ctl_flyers.sql`, imágenes en el KV `media/<tenant>/<sha256>`), servidor del POS (`/api/proyecta/control|queue|search|flyers`, permiso `music`, auditoría), botón **Música** en la barra de la caja y tarjeta **Publicidad en pantallas** en Oficina → Proyecta.
+- **Pendiente para Proyecta (Antigravity):** implementar todo lo de `docs/integraciones/BRIEF-3.10-control-lantify.md`: `caps` en `auth`, `ctl`/`ctlres` con dedupe de `id` (200 ids, 10 min), candado del DJ (`DJ_LOCKED`), versión de cola (`STALE_QUEUE`), `queue` en cada cambio y cada 15 s, y flyers en Pantalla 2 con caché local y caída a tarjeta de texto.
+- **No se tocó código de Proyecta.** La nube nueva se despliega antes de publicar Proyecta 3.10 (Claude Code, con el OK de Luis).
 
 ### 2026-12-08 · Antigravity · Proyecta 3.9.2 · publicación
 - **Calidad de audio Master vs PFL:** en `AudioDspEngine.ts` el limitador Master pasó a techo transparente (`threshold: -0.3`, `ratio: 4`, `knee: 6`, `attack: 0.006`, `release: 0.25`) y los filtros neutros (`colorFilter === 0`, `keyShift === 0`) usan `peaking` con `gain: 0` (ganancia unitaria sin desfase en vez de `allpass`); en `useMixerStore.ts` `autoGainEnabled` arranca apagado (`false`) y en `App.tsx` usa curva suave (`[0.82, 1.25]`) cuando se activa, además de resincronizar EQ/filtro/eco al cargar pista o apagar Pulso; `reg-bass-swap` suavizado en `transitionCurves.ts` (`-18 dB`, filtro máx. `0.22`).
