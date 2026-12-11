@@ -18,6 +18,7 @@ import {
   Play,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   SkipForward,
   Volume2
@@ -169,6 +170,7 @@ export interface SimpleBoothViewProps {
   currentTimeSec: number;
   durationSec: number;
   originLabel: string | null;
+  activeTempoDeviation?: { shifted: boolean; deltaPercentText: string; deltaBpmText: string | null } | null;
   masterGain: number;
   outputOpen: boolean;
   queueCount: number;
@@ -191,6 +193,7 @@ export interface SimpleBoothViewProps {
   onToggleOutputWindow: () => void;
   onRetryActive: () => void;
   onSelectBarChip: (chip: SimpleBarChip) => void;
+  onNormalizeActiveTempo?: () => void;
 }
 
 interface StageMirrorPreviewProps {
@@ -277,6 +280,7 @@ export function SimpleBoothView({
   currentTimeSec,
   durationSec,
   originLabel,
+  activeTempoDeviation,
   masterGain,
   outputOpen,
   queueCount,
@@ -298,7 +302,8 @@ export function SimpleBoothView({
   onMasterGainChange,
   onToggleOutputWindow,
   onRetryActive,
-  onSelectBarChip
+  onSelectBarChip,
+  onNormalizeActiveTempo
 }: SimpleBoothViewProps): ReactElement {
   const [libraryTab, setLibraryTab] = useState<'youtube' | 'local' | 'suggestions'>('youtube');
   const [rightTab, setRightTab] = useState<'queue' | 'requests'>('queue');
@@ -401,6 +406,22 @@ export function SimpleBoothView({
                     ? activeTrack.channel
                     : 'Elige una canción abajo o desde la cola'}
                 </p>
+                {activeTempoDeviation?.shifted && onNormalizeActiveTempo ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-deck-b/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-ink">
+                      Velocidad {activeTempoDeviation.deltaPercentText}
+                      {activeTempoDeviation.deltaBpmText ? ` (${activeTempoDeviation.deltaBpmText})` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onNormalizeActiveTempo}
+                      className="inline-flex items-center gap-1 rounded border border-white/[0.1] bg-raised px-1.5 py-0.5 text-[10px] font-semibold text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
+                      Normalizar
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
               {activeLoading ? (

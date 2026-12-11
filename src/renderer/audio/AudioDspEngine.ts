@@ -574,7 +574,8 @@ export class AudioDspEngine {
   }
 
   setDeckAutoGain(deck: DeckId, gainLinear: number): void {
-    const d = this.getDeckOrThrow(deck);
+    if (!this.decks) return;
+    const d = this.decks[deck];
     const clamped = clamp(gainLinear, 0.35, 2.8);
     d.autoGainValue = clamped;
     if (this.ctx && typeof d.autoGain.gain.setTargetAtTime === 'function') {

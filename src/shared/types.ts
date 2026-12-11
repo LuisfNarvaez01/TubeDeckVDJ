@@ -456,6 +456,8 @@ export interface DeskState {
   autopilot: AutopilotRules;
   /** Linked to a Lantify POS business and connected: the POS can see the booth. */
   posLinked: boolean;
+  /** DJ locked remote control (`ctl`) from the Lantify POS cash register. */
+  remoteLock?: boolean;
 }
 
 export type CloudConnection = 'unregistered' | 'connecting' | 'online' | 'offline' | 'revoked';

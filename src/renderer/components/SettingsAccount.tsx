@@ -1,5 +1,5 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
-import { Bot, Headphones, ImagePlus, Link2, LogOut, MonitorSmartphone, Trash2, UserRound, UserRoundX } from 'lucide-react';
+import { Bot, Headphones, ImagePlus, Link2, Lock, LogOut, MonitorSmartphone, Trash2, UserRound, UserRoundX } from 'lucide-react';
 import { useAccountStore } from '../store/useAccountStore';
 import { useSongRequestStore } from '../store/useSongRequestStore';
 
@@ -121,6 +121,11 @@ export function BoothCard(): ReactElement {
     if (r.success) setSnapshot(r.data);
   };
 
+  const toggleRemoteLock = async (locked: boolean): Promise<void> => {
+    const r = await window.tubedeckAPI.setRemoteLock(locked);
+    if (r.success) setSnapshot(r.data);
+  };
+
   const linkWithAccount = async (): Promise<void> => {
     setBusy(true);
     setError(null);
@@ -185,6 +190,23 @@ export function BoothCard(): ReactElement {
           <span className="text-[11px] text-muted">Sin código: usa tu cuenta de Lantify.</span>
         </div>
       ) : null}
+      <label className="flex items-start justify-between gap-4 border-t border-white/[0.05] pt-3 cursor-pointer">
+        <span className="min-w-0">
+          <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+            <Lock className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+            Bloquear control remoto desde la caja
+          </span>
+          <span className="mt-0.5 block text-[11px] leading-snug text-muted">
+            Con el candado puesto, la caja no puede cambiar canciones, volumen ni cola.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          checked={Boolean(desk.remoteLock)}
+          onChange={(e) => void toggleRemoteLock(e.target.checked)}
+          className="mt-0.5 accent-live focus-visible:outline-2 focus-visible:outline-live"
+        />
+      </label>
       {error ? (
         <p role="alert" className="text-[12px] text-danger-soft">
           {error}

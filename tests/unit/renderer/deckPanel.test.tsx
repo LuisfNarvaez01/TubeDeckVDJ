@@ -204,4 +204,42 @@ describe('DeckPanel (Full DJ Controls)', () => {
     fireEvent.click(hc1);
     expect(onHotCueTrigger).toHaveBeenLastCalledWith('A', 1);
   });
+
+  it('shows BPM and percentage offset when pitch is shifted and triggers normalize callbacks', () => {
+    const onPitchChange = vi.fn();
+    const onNormalizeTempo = vi.fn();
+
+    useDeckStore.getState().setDeckPatch('A', {
+      bpm: 100,
+      pitchPercent: 5,
+      synced: true
+    });
+
+    render(
+      <DeckPanel
+        deckId="A"
+        onTogglePlay={vi.fn()}
+        onSeek={vi.fn()}
+        onToggleCueMonitor={vi.fn()}
+        onPitchChange={onPitchChange}
+        onNormalizeTempo={onNormalizeTempo}
+        onHotCueTrigger={vi.fn()}
+        onHotCueClear={vi.fn()}
+        onAutoLoop={vi.fn()}
+        onToggleLoopExit={vi.fn()}
+        onLoopIn={vi.fn()}
+        onLoopOut={vi.fn()}
+        onTapBpm={vi.fn()}
+        onAdjustBpmHalfDouble={vi.fn()}
+        onSync={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/\+5\.0 BPM/)).toBeTruthy();
+    expect(screen.getByText(/\+5\.0%/)).toBeTruthy();
+
+    const normalizeBtn = screen.getByRole('button', { name: /Normalizar/i });
+    fireEvent.click(normalizeBtn);
+    expect(onNormalizeTempo).toHaveBeenCalledWith('A');
+  });
 });

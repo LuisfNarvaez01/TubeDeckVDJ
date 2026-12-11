@@ -195,6 +195,7 @@ export class SongRequestsService {
   private readonly changeListeners: Array<() => void> = [];
   private djPresent: boolean;
   private autopilot: AutopilotRules;
+  private remoteLock: boolean;
 
   constructor(private readonly deps: SongRequestsDeps) {
     this.settings = deps.settings;
@@ -222,10 +223,11 @@ export class SongRequestsService {
       ...this.settings.getSetting<Partial<GuestPageSettings>>(SETTING_PAGE, {})
     });
     this.page = page.success ? page.data : { ...DEFAULT_PAGE_SETTINGS };
-    const desk = this.settings.getSetting<Partial<{ djPresent: boolean; autopilot: unknown }>>(SETTING_DESK, {});
+    const desk = this.settings.getSetting<Partial<{ djPresent: boolean; autopilot: unknown; remoteLock: boolean }>>(SETTING_DESK, {});
     // A DJ is in the booth unless they said otherwise: the POS never gets surprise notifications.
     this.djPresent = desk.djPresent !== false;
     this.autopilot = cleanAutopilot(desk.autopilot);
+    this.remoteLock = desk.remoteLock === true;
     // Requests of the old polling connector cannot be answered any more.
     this.requests = this.requests.filter((r) => r.origin === 'cloud' || r.origin === 'local');
   }
@@ -262,12 +264,23 @@ export class SongRequestsService {
   // ---------------------------------------------------------------- the booth
 
   getDesk(): Omit<DeskState, 'posLinked'> {
-    return { djPresent: this.djPresent, autopilot: { ...this.autopilot } };
+    return {
+      djPresent: this.djPresent,
+      autopilot: { ...this.autopilot },
+      ...(this.remoteLock ? { remoteLock: true } : {})
+    };
   }
 
   setDjPresent(present: boolean): void {
     if (present === this.djPresent) return;
     this.djPresent = present;
+    this.persistDesk();
+    this.emit();
+  }
+
+  setRemoteLock(locked: boolean): void {
+    if (locked === this.remoteLock) return;
+    this.remoteLock = locked;
     this.persistDesk();
     this.emit();
   }
@@ -298,7 +311,11 @@ export class SongRequestsService {
   }
 
   private persistDesk(): void {
-    this.settings.setSetting(SETTING_DESK, { djPresent: this.djPresent, autopilot: this.autopilot });
+    this.settings.setSetting(SETTING_DESK, {
+      djPresent: this.djPresent,
+      autopilot: this.autopilot,
+      remoteLock: this.remoteLock
+    });
   }
 
   /** What the guest's phone shows about one of its requests. */

@@ -1,9 +1,11 @@
 import { app, BrowserWindow, net, session } from 'electron';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { IPC_CHANNELS } from '../shared/ipcChannels';
+import type { CtlErrorCode, CtlReplyPayload } from '../shared/lantifyControl';
 import { registerIpcHandlers } from './ipc/registerHandlers';
 import { AutoUpdaterService } from './services/AutoUpdaterService';
 import { BatchDownloadService } from './services/BatchDownloadService';
@@ -88,6 +90,7 @@ let updaterService: AutoUpdaterService | null = null;
 let batchDownloaderService: BatchDownloadService | null = null;
 let recordingService: MixRecordingService | null = null;
 let songRequestsModule: SongRequestsModule | null = null;
+let resolvePendingCtlOnClose: (() => void) | null = null;
 let accountService: LantifyAccountService | null = null;
 let vdjHistoryService: VdjHistoryService | null = null;
 
@@ -176,6 +179,7 @@ function createMainWindow(): BrowserWindow {
 
   win.on('closed', () => {
     mainWindow = null;
+    resolvePendingCtlOnClose?.();
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -295,9 +299,18 @@ app.whenReady().then(async () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC_CHANNELS.KARAOKE_REACTION, ev);
     }
   });
+  const pendingCtl = new Map<
+    string,
+    (reply: { status: 'ok' | 'rejected'; error?: CtlErrorCode; queueVersion: number } | null) => void
+  >();
+  resolvePendingCtlOnClose = () => {
+    for (const fn of pendingCtl.values()) fn(null);
+    pendingCtl.clear();
+  };
   const songRequests = createSongRequestsModule({
     db,
     karaoke: karaoke.service,
+    flyersCacheDir: path.join(app.getPath('userData'), 'cloud-flyers-cache'),
     // Node's fetch from the main process: the renderer's CSP stays closed to the internet.
     http: async (url, init) => {
       const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
@@ -313,6 +326,40 @@ app.whenReady().then(async () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC_CHANNELS.REQUESTS_EVENT, snapshot);
       }
+    },
+    onFlyersChange: (items) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.REQUESTS_CLOUD_FLYERS_EVENT, items);
+      }
+    },
+    onCtl: async (cmd, resolvedTrack) => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        return null;
+      }
+      const rpcId = crypto.randomUUID();
+      return await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pendingCtl.delete(rpcId);
+          resolve(null);
+        }, 8500);
+        pendingCtl.set(rpcId, (reply) => {
+          clearTimeout(timer);
+          resolve(
+            reply
+              ? {
+                  status: reply.status,
+                  ...(reply.error ? { error: reply.error } : {}),
+                  queueVersion: reply.queueVersion
+                }
+              : null
+          );
+        });
+        mainWindow!.webContents.send(IPC_CHANNELS.REQUESTS_CTL_COMMAND, {
+          rpcId,
+          command: cmd,
+          track: resolvedTrack
+        });
+      });
     }
   });
   songRequestsModule = songRequests;
@@ -392,6 +439,13 @@ app.whenReady().then(async () => {
     karaoke,
     account,
     vdjHistory,
+    onCtlReply: (reply: CtlReplyPayload) => {
+      const resolverFn = pendingCtl.get(reply.rpcId);
+      if (resolverFn) {
+        pendingCtl.delete(reply.rpcId);
+        resolverFn(reply);
+      }
+    },
     recordings,
     network,
     mediaCache,

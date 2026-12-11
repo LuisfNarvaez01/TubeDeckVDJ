@@ -227,6 +227,11 @@ export class GuestGateway {
     }
   }
 
+  /** Exposes a recently served search result by videoId for trusted remote `ctl` actions. */
+  lookupServedTrack(videoId: string): YouTubeTrack | null {
+    return this.pickedTrack(videoId);
+  }
+
   /** Only videos this PC returned in a recent search can be picked (no forged ids). */
   private pickedTrack(videoId: string): YouTubeTrack | null {
     const hit = this.served.get(videoId);

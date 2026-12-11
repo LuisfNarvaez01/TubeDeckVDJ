@@ -69,6 +69,8 @@ export function MessagesCenter(): ReactElement | null {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [historyDays, setHistoryDays] = useState<ChatHistoryDaySummary[]>([]);
   const [moreHistoryDays, setMoreHistoryDays] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -153,6 +155,21 @@ export function MessagesCenter(): ReactElement | null {
     setError(null);
     const res = await window.tubedeckAPI.clearRequestChat();
     setClearing(false);
+    if (!res.success) {
+      setError(res.error);
+      return;
+    }
+    setToast(null);
+    setSnapshot(res.data);
+  };
+
+  const resetChatAll = async (): Promise<void> => {
+    if (resetting) return;
+    setResetting(true);
+    setError(null);
+    const res = await window.tubedeckAPI.resetRequestChat();
+    setResetting(false);
+    setConfirmReset(false);
     if (!res.success) {
       setError(res.error);
       return;
@@ -340,6 +357,15 @@ export function MessagesCenter(): ReactElement | null {
                   <Trash2 className="h-3.5 w-3.5" />
                   Limpiar
                 </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset((v) => !v)}
+                  title="Vaciar el chat activo en cabina y en la caja (conserva el historial local)"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-danger/30 bg-raised px-2 text-[11px] font-semibold text-danger-soft hover:bg-danger/15 disabled:opacity-40 cursor-pointer"
+                >
+                  Borrar chat
+                </button>
               </>
             )}
             <button
@@ -347,6 +373,7 @@ export function MessagesCenter(): ReactElement | null {
               onClick={() => {
                 setOpen(false);
                 setView('chat');
+                setConfirmReset(false);
                 historyReqSeq.current += 1;
               }}
               aria-label="Cerrar mensajes"
@@ -355,6 +382,34 @@ export function MessagesCenter(): ReactElement | null {
               <X className="h-4 w-4" />
             </button>
           </header>
+
+          {view === 'chat' && confirmReset ? (
+            <div
+              role="alertdialog"
+              aria-label="Confirmar borrar chat"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-[11px] text-ink"
+            >
+              <span>¿Borrar el chat activo? También se limpia en la caja; el historial por fecha se conserva.</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void resetChatAll()}
+                  className="rounded-md bg-danger px-2.5 py-1 font-semibold text-white hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                >
+                  Confirmar
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset(false)}
+                  className="rounded-md border border-white/[0.1] bg-raised px-2.5 py-1 font-semibold text-ink-soft hover:text-ink cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {view === 'history' ? (
             <>

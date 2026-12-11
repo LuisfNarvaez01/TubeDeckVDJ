@@ -13,6 +13,8 @@ export interface PromoRotationInput {
   /** Is there something to show (an active flyer or card) and is it switched on? */
   active: boolean;
   everyMin: number;
+  /** Optional custom display duration (ms); defaults to PROMO_SHOW_MS (12 s). */
+  showMs?: number;
   /** Seconds left in the song on air; null when unknown (then it only waits for the timer). */
   remainingSec: number | null;
   transitioning: boolean;
@@ -23,7 +25,7 @@ export interface PromoRotationInput {
 /**
  * Decides, tick by tick, whether the promo is up. The first appearance comes one interval
  * after Proyecta starts; later ones, one interval after the previous one ended. A start is
- * delayed until the whole 12 s fit before the last 20 s of the song, and a transition or the
+ * delayed until the whole show window fits before the last 20 s of the song, and a transition or the
  * end guard cuts it short.
  */
 export class PromoRotation {
@@ -33,6 +35,7 @@ export class PromoRotation {
   /** Returns true while the promo should be visible. */
   tick(nowMs: number, input: PromoRotationInput): boolean {
     const intervalMs = Math.max(1, input.everyMin) * 60_000;
+    const showMs = Math.max(3000, Math.min(60_000, input.showMs ?? PROMO_SHOW_MS));
     if (this.nextAtMs === null) this.nextAtMs = nowMs + intervalMs;
     if (!input.active) {
       this.shownAtMs = null;
@@ -43,7 +46,7 @@ export class PromoRotation {
       !input.busy &&
       (input.remainingSec === null || input.remainingSec > PROMO_END_GUARD_SEC);
     if (this.shownAtMs !== null) {
-      const over = nowMs - this.shownAtMs >= PROMO_SHOW_MS;
+      const over = nowMs - this.shownAtMs >= showMs;
       const cut = input.transitioning || (input.remainingSec !== null && input.remainingSec <= PROMO_END_GUARD_SEC);
       if (over || cut) {
         this.shownAtMs = null;
@@ -52,7 +55,7 @@ export class PromoRotation {
       }
       return true;
     }
-    const roomForAll = input.remainingSec === null || input.remainingSec > PROMO_END_GUARD_SEC + PROMO_SHOW_MS / 1000;
+    const roomForAll = input.remainingSec === null || input.remainingSec > PROMO_END_GUARD_SEC + showMs / 1000;
     if (nowMs >= this.nextAtMs && guardOk && roomForAll) {
       this.shownAtMs = nowMs;
       return true;

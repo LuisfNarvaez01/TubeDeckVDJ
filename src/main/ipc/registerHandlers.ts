@@ -31,6 +31,11 @@ import type { StreamResolverService } from '../services/StreamResolverService';
 import type { YouTubeSearchService } from '../services/YouTubeSearchService';
 import type { YtDlpBinaryManager } from '../services/YtDlpBinaryManager';
 import { isPrivateRequestSetting } from '../services/SongRequestsService';
+import {
+  CloudQueueSnapshotSchema,
+  CtlReplyPayloadSchema,
+  type CtlReplyPayload
+} from '../../shared/lantifyControl';
 import { buildAutomixInsights } from '../services/automixInsights';
 import { LocalSettingsPatchSchema } from '../services/LocalRequestServer';
 import { GuestPageSettingsSchema } from '../services/SongRequestsService';
@@ -178,6 +183,7 @@ export interface MainServices {
   karaoke?: KaraokeModule;
   account?: LantifyAccountService;
   vdjHistory?: VdjHistoryService;
+  onCtlReply?: (reply: CtlReplyPayload) => void;
 }
 
 /** Endpoints served from the media cache through the local proxy (no network needed). */
@@ -491,6 +497,24 @@ export function registerIpcHandlers(services: MainServices): void {
   ipcMain.handle(IPC_CHANNELS.LOCAL_REQUESTS_ROTATE_KEY, () => snapshotAfter(() => requireRequests().local.rotateKey()));
   ipcMain.handle(IPC_CHANNELS.REQUESTS_SET_DJ_PRESENT, (_event, raw: unknown) =>
     snapshotAfter(() => requireRequests().hub.setDjPresent(z.boolean().parse(raw)))
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_SET_REMOTE_LOCK, (_event, raw: unknown) =>
+    snapshotAfter(() => requireRequests().setRemoteLock(z.boolean().parse(raw)))
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_CHAT_RESET, () =>
+    snapshotAfter(() => requireRequests().resetChat())
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_QUEUE_STATE, (_event, raw: unknown) =>
+    wrapResult(() => requireRequests().reportQueueState(CloudQueueSnapshotSchema.parse(raw)))
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_CTL_REPLY, (_event, raw: unknown) =>
+    wrapResult(() => {
+      const reply = CtlReplyPayloadSchema.parse(raw);
+      services.onCtlReply?.(reply);
+    })
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_CLOUD_FLYERS, () =>
+    wrapResult(() => requireRequests().flyers.getItems())
   );
   ipcMain.handle(IPC_CHANNELS.REQUESTS_ALERT, (_event, raw: unknown) =>
     wrapResult(() => {

@@ -16,8 +16,18 @@
  */
 import { z } from 'zod';
 import { googleReviewSchema, parseGoogleReviewUrl, type GoogleReviewConfig } from '../../shared/googleReview';
-import type { ChatMessage, CloudConnection, CloudRequestStatus, NowPlayingInfo, UpNextInfo } from '../../shared/types';
+import {
+  ChatResetFrameSchema,
+  CtlDedupeCache,
+  parseCtlFrame,
+  type CloudQueueSnapshot,
+  type CtlErrorCode,
+  type CtlResult,
+  type ParsedCtlCommand
+} from '../../shared/lantifyControl';
+import type { ChatMessage, CloudConnection, CloudRequestStatus, NowPlayingInfo, UpNextInfo, YouTubeTrack } from '../../shared/types';
 import type { ChatClearReason, ChatHistoryService } from './ChatHistoryService';
+import type { CloudFlyersService } from './CloudFlyersService';
 import type { GuestGateway } from './GuestGateway';
 import type { KaraokeService } from './karaoke/KaraokeService';
 import { buildQrSheet, qrImages } from './requestQr';
@@ -28,6 +38,8 @@ export const MUSIC_PAGE_BASE = 'https://musica.lantifypos.com';
 export const MUSIC_PROTOCOL = 1;
 const SETTING_CLOUD = 'requests.cloud';
 const PING_MS = 30_000;
+const QUEUE_DEBOUNCE_MS = 250;
+const QUEUE_INTERVAL_MS = 15_000;
 const MAX_BACKOFF_MS = 60_000;
 const MAX_CHAT = 200;
 const DESK_PENDING = 30;
@@ -65,6 +77,14 @@ export interface CloudMusicDeps {
   gateway: GuestGateway;
   karaoke?: KaraokeService;
   chatHistory?: ChatHistoryService;
+  flyers?: CloudFlyersService;
+  caps?: string[];
+  onCtl?: (
+    cmd: ParsedCtlCommand,
+    resolvedTrack: YouTubeTrack | null
+  ) => Promise<{ status: 'ok' | 'rejected'; error?: CtlErrorCode; queueVersion: number } | null>;
+  getQueueVersion?: () => number;
+  now?: () => number;
   settings: SettingsStore;
   http: MusicHttp;
   openSocket: (url: string) => HostSocket;
@@ -111,8 +131,16 @@ export class CloudMusicConnector implements RequestConnector {
   private failures = 0;
   private retryTimer: unknown = null;
   private pingTimer: unknown = null;
+  private queueDebounceTimer: unknown = null;
+  private queueIntervalTimer: unknown = null;
   private wanted = false;
   private chat: ChatMessage[] = [];
+  private acceptedCaps: string[] = [];
+  private readonly ctlDedupe = new CtlDedupeCache();
+  private readonly ctlInFlight = new Map<string, Promise<CtlResult | null>>();
+  private lastQueue: CloudQueueSnapshot | null = null;
+  private lastQueueReceivedAt = 0;
+  private knownQueueVersion = 0;
   private lastDesk = '';
   private lastKaraokeInfo = '';
   private lastKaraokeTurns = '';
@@ -120,12 +148,14 @@ export class CloudMusicConnector implements RequestConnector {
   private qrPng: string | null = null;
   private readonly apiBase: string;
   private readonly pageBase: string;
+  private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
 
   constructor(private readonly deps: CloudMusicDeps) {
     this.apiBase = (deps.apiBase ?? MUSIC_API_BASE).replace(/\/+$/, '');
     this.pageBase = (deps.pageBase ?? MUSIC_PAGE_BASE).replace(/\/+$/, '');
+    this.now = deps.now ?? Date.now;
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
     const raw = VenueSchema.safeParse(deps.settings.getSetting<unknown>(SETTING_CLOUD, null));
@@ -185,6 +215,22 @@ export class CloudMusicConnector implements RequestConnector {
 
   getChat(): ChatMessage[] {
     return this.chat.map((m) => ({ ...m }));
+  }
+
+  getAcceptedCaps(): string[] {
+    return [...this.acceptedCaps];
+  }
+
+  private advertisedCaps(): string[] {
+    if (this.deps.caps) return [...this.deps.caps];
+    const caps: string[] = [];
+    if (this.deps.onCtl) caps.push('ctl');
+    if (this.deps.flyers) caps.push('flyers');
+    return caps;
+  }
+
+  private currentQueueVersion(): number {
+    return this.deps.getQueueVersion?.() ?? this.lastQueue?.version ?? this.knownQueueVersion;
   }
 
   guestUrl(table?: string): string | null {
@@ -323,14 +369,23 @@ export class CloudMusicConnector implements RequestConnector {
     }
     this.socket = socket;
     socket.onopen = () => {
-      this.sendRaw({ t: 'auth', secret: this.stored?.hostSecret ?? '', v: MUSIC_PROTOCOL, app: `proyecta/${this.deps.appVersion ?? 'dev'}` });
+      const caps = this.advertisedCaps();
+      this.sendRaw({
+        t: 'auth',
+        secret: this.stored?.hostSecret ?? '',
+        v: MUSIC_PROTOCOL,
+        app: `proyecta/${this.deps.appVersion ?? 'dev'}`,
+        ...(caps.length > 0 ? { caps } : {})
+      });
     };
     socket.onmessage = (ev) => void this.onFrame(ev.data);
     socket.onerror = () => undefined; // onclose follows
     socket.onclose = (ev) => {
       if (this.socket !== socket) return;
       this.socket = null;
+      this.acceptedCaps = [];
       this.stopPing();
+      this.stopQueueTimers();
       if (ev.code === 4003) {
         // secret rotated elsewhere or venue deleted: needs a new link / registration
         this.stored = null;
@@ -355,6 +410,8 @@ export class CloudMusicConnector implements RequestConnector {
   private disconnect(): void {
     this.cancelRetry();
     this.stopPing();
+    this.stopQueueTimers();
+    this.acceptedCaps = [];
     const s = this.socket;
     this.socket = null;
     if (s) {
@@ -398,6 +455,56 @@ export class CloudMusicConnector implements RequestConnector {
     this.pingTimer = null;
   }
 
+  private startQueueTimers(): void {
+    this.stopQueueTimers();
+    const tick = (): void => {
+      this.sendQueueFrame();
+      this.queueIntervalTimer = this.setTimer(tick, QUEUE_INTERVAL_MS);
+    };
+    this.queueIntervalTimer = this.setTimer(tick, QUEUE_INTERVAL_MS);
+  }
+
+  private stopQueueTimers(): void {
+    if (this.queueDebounceTimer !== null) this.clearTimer(this.queueDebounceTimer);
+    this.queueDebounceTimer = null;
+    if (this.queueIntervalTimer !== null) this.clearTimer(this.queueIntervalTimer);
+    this.queueIntervalTimer = null;
+  }
+
+  private sendQueueFrame(): void {
+    if (!this.lastQueue || !this.socket || this.socket.readyState !== 1) return;
+    const nowMs = this.now();
+    const elapsedMs = this.lastQueue.paused ? 0 : Math.max(0, nowMs - this.lastQueueReceivedAt);
+    const nowPlaying = this.lastQueue.nowPlaying
+      ? {
+          ...this.lastQueue.nowPlaying,
+          positionMs:
+            this.lastQueue.nowPlaying.durationMs > 0
+              ? Math.min(this.lastQueue.nowPlaying.durationMs, Math.round(this.lastQueue.nowPlaying.positionMs + elapsedMs))
+              : Math.round(this.lastQueue.nowPlaying.positionMs + elapsedMs)
+        }
+      : null;
+    this.sendRaw({
+      t: 'queue',
+      ...this.lastQueue,
+      nowPlaying,
+      at: nowMs
+    });
+  }
+
+  /** Updates the latest cloud queue snapshot and pushes it debounced (250 ms) while online. */
+  reportQueueState(snapshot: CloudQueueSnapshot): void {
+    this.lastQueue = snapshot;
+    this.lastQueueReceivedAt = this.now();
+    this.knownQueueVersion = snapshot.version;
+    if (!this.socket || this.socket.readyState !== 1) return;
+    if (this.queueDebounceTimer !== null) this.clearTimer(this.queueDebounceTimer);
+    this.queueDebounceTimer = this.setTimer(() => {
+      this.queueDebounceTimer = null;
+      this.sendQueueFrame();
+    }, QUEUE_DEBOUNCE_MS);
+  }
+
   private sendRaw(frame: Record<string, unknown>): void {
     const s = this.socket;
     if (!s || s.readyState !== 1) return;
@@ -421,6 +528,9 @@ export class CloudMusicConnector implements RequestConnector {
         this.failures = 0;
         this.connection = 'online';
         this.error = null;
+        this.acceptedCaps = Array.isArray(frame.caps)
+          ? frame.caps.filter((c): c is string => typeof c === 'string')
+          : [];
         const list = Array.isArray(frame.chat) ? frame.chat.slice(-MAX_CHAT) : [];
         const parsed = list.flatMap((m) => {
           const p = ChatSchema.safeParse(m);
@@ -444,7 +554,9 @@ export class CloudMusicConnector implements RequestConnector {
           }
         }
         this.startPing();
+        this.startQueueTimers();
         this.sendInfo();
+        this.sendQueueFrame();
         this.pushOpenViews();
         if (frame.autopilot) this.deps.hub.setAutopilot(frame.autopilot);
         this.lastDesk = '';
@@ -480,9 +592,115 @@ export class CloudMusicConnector implements RequestConnector {
         this.emit();
         return;
       }
+      case 'chatreset': {
+        if (!ChatResetFrameSchema.safeParse(frame).success) return;
+        this.deps.chatHistory?.clearActiveSession('manual', this.now());
+        this.chat = [];
+        this.emit();
+        return;
+      }
+      case 'ctl': {
+        await this.onCtlFrame(frame);
+        return;
+      }
+      case 'promos': {
+        if (this.deps.flyers && Array.isArray(frame.items)) {
+          void this.deps.flyers.replaceItems(frame.items);
+        }
+        return;
+      }
       default:
         return;
     }
+  }
+
+  private async onCtlFrame(frame: Record<string, unknown>): Promise<void> {
+    const nowMs = this.now();
+    const rawId = typeof frame.id === 'string' ? frame.id.trim().slice(0, 120) : '';
+    if (rawId) {
+      const cached = this.ctlDedupe.get(rawId, nowMs);
+      if (cached) {
+        this.sendRaw({ t: 'ctlres', ...cached });
+        return;
+      }
+      const inflight = this.ctlInFlight.get(rawId);
+      if (inflight) {
+        const res = await inflight;
+        if (res) this.sendRaw({ t: 'ctlres', ...res });
+        return;
+      }
+    }
+
+    if (this.deps.hub.getDesk().remoteLock) {
+      if (!rawId) return;
+      const res: CtlResult = {
+        id: rawId,
+        status: 'rejected',
+        error: 'DJ_LOCKED',
+        queueVersion: this.currentQueueVersion()
+      };
+      this.ctlDedupe.set(rawId, res, nowMs);
+      this.sendRaw({ t: 'ctlres', ...res });
+      return;
+    }
+
+    const parsed = parseCtlFrame(frame);
+    if (!parsed.ok) {
+      if (!parsed.id) return;
+      const res: CtlResult = {
+        id: parsed.id,
+        status: 'rejected',
+        error: parsed.error,
+        queueVersion: this.currentQueueVersion()
+      };
+      this.ctlDedupe.set(parsed.id, res, nowMs);
+      this.sendRaw({ t: 'ctlres', ...res });
+      return;
+    }
+
+    const cmd = parsed.command;
+    if (!this.deps.onCtl) {
+      const res: CtlResult = {
+        id: cmd.id,
+        status: 'rejected',
+        error: 'UNSUPPORTED',
+        queueVersion: this.currentQueueVersion()
+      };
+      this.ctlDedupe.set(cmd.id, res, nowMs);
+      this.sendRaw({ t: 'ctlres', ...res });
+      return;
+    }
+
+    const resolvedTrack =
+      cmd.action === 'play' || cmd.action === 'enqueue'
+        ? this.deps.gateway.lookupServedTrack(cmd.trackId)
+        : null;
+
+    const runPromise = (async (): Promise<CtlResult | null> => {
+      try {
+        const out = await this.deps.onCtl!(cmd, resolvedTrack);
+        if (!out) return null;
+        this.knownQueueVersion = out.queueVersion;
+        return {
+          id: cmd.id,
+          status: out.status,
+          ...(out.error ? { error: out.error } : {}),
+          queueVersion: out.queueVersion
+        };
+      } catch {
+        return null;
+      }
+    })();
+    this.ctlInFlight.set(cmd.id, runPromise);
+    let res: CtlResult | null;
+    try {
+      res = await runPromise;
+    } finally {
+      this.ctlInFlight.delete(cmd.id);
+    }
+    if (!res) return;
+    this.ctlDedupe.set(cmd.id, res, this.now());
+    this.sendRaw({ t: 'ctlres', ...res });
   }
 
   private async onGuestRequest(frame: Record<string, unknown>): Promise<void> {
@@ -580,6 +798,15 @@ export class CloudMusicConnector implements RequestConnector {
   clearChat(reason: ChatClearReason = 'manual', nowMs?: number): ChatMessage[] {
     this.deps.chatHistory?.clearActiveSession(reason, nowMs);
     this.chat = [];
+    this.emit();
+    return this.getChat();
+  }
+
+  /** v1.2 DJ clears the active chat in booth and sends `{ t:'chatreset' }` to the cloud once while keeping local archive. */
+  resetChat(nowMs?: number): ChatMessage[] {
+    this.deps.chatHistory?.clearActiveSession('manual', nowMs ?? this.now());
+    this.chat = [];
+    this.sendRaw({ t: 'chatreset' });
     this.emit();
     return this.getChat();
   }

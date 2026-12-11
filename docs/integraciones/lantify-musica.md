@@ -1,4 +1,4 @@
-# Pedidos de canciones por internet · Lantify Música (contrato v1.1)
+# Pedidos de canciones por internet · Lantify Música (contrato v1.2)
 
 Contrato compartido entre **Proyecta** (`D:\Trabajos\Pantallas`) y **Lantify POS** (`C:\Users\Luis\Desktop\pos-system\pos-system`, Worker `cloud/api-worker`). Cualquier cambio se hace en los dos repos.
 
@@ -58,13 +58,15 @@ Todos JSON, con CORS como el resto del Worker. Errores: `{ error: "texto en espa
 |---|---|---|
 | `POST /v1/music/link-code` | ADMIN | `200 { code, expiresAt }` — el dueño lo ve en **Lantify → Proyecta → Vincular**. |
 | `GET /v1/music/mine` | cualquier usuario | `200 { venue: { venueId, name, online, lastSeenAt } \| null, tableUrl, desk: Desk \| null }` |
-| `GET /v1/music/mine/chat?since=<msgId>` | cualquier usuario | `200 { messages: ChatMessage[], online }` |
+| `GET /v1/music/mine/chat?since=<msgId>` | cualquier usuario | `200 { messages: ChatMessage[], online, reset? }` (`reset: true` = el `since` ya no existe porque el chat se borró: reemplaza lo que tenías) |
 | `POST /v1/music/mine/chat` | cualquier usuario | `{ text, author? }` → `201 ChatMessage` (author = nombre del usuario del POS) |
 | `POST /v1/music/mine/decide` | cualquier usuario | `{ id, action: 'approve' \| 'reject' }` → `202`. Solo sin DJ en cabina (`409` con DJ, `404` ya decidido, `503` PC desconectado). |
 | `PUT /v1/music/mine/autopilot` | ADMIN | `AutopilotRules` → `200 AutopilotRules` (limpio). Se manda al PC al momento y en cada `ready`. |
 | `GET /v1/music/mine/queue` | cualquier usuario | v1.1 · `200 { online, supported, caps, queue: Queue \| null }` (`supported` = PC conectado con `caps` ∋ `ctl`) |
 | `GET /v1/music/mine/search?q=` | cualquier usuario | v1.1 · `{ items: GuestTrack[] }` (la búsqueda de Proyecta; `videoId` = `trackId`) |
 | `POST /v1/music/mine/control` | cualquier usuario (el POS exige el permiso `music`) | v1.1 · `{ id?, action, args?, queueVersion? }` → `CtlResult` (200 ok · 400 `BAD_ARGS` · 404 `NOT_FOUND` · 409 `DJ_LOCKED` / `STALE_QUEUE` / `UNSUPPORTED` · 429 `RATE_LIMIT` · 503 `HOST_OFFLINE` · 504 `timeout`) |
+| `DELETE /v1/music/mine/chat` | ADMIN | v1.2 · `200 { ok }`. Borra el historial del chat y manda `{ t:'chatreset' }` a la cabina. |
+| `POST /v1/music/mine/request` | cualquier usuario (el POS exige `music`) | v1.2 · `{ videoId?, query? }` → como el pedido de un cliente (`guest`, mesa «Caja»); el DJ lo decide. Para cuando hay DJ en cabina y la caja no puede controlar la cola. |
 | `GET/POST /v1/music/mine/flyers`, `PUT/DELETE …/flyers/:id` | cualquier usuario (el POS exige `music`) | v1.1 · flyers de publicidad (ver abajo) |
 | `GET /v1/media/<tenantId>/<sha256>` | público | v1.1 · imagen del flyer, caché inmutable; `404` si el flyer se borró |
 
@@ -150,6 +152,8 @@ type ChatMessage = { id: string; from: 'dj' | 'pos'; author: string; text: strin
 | PC → objeto | `{ t:'res', rid, status, body }` | respuesta (`status` HTTP que verá el cliente) |
 | PC → objeto | `{ t:'view', view: GuestRequestView }` | estado nuevo de un pedido (caché para `GET requests/:id`); desde 3.8.0 puede traer `position` y `ahead` (número o `null`) |
 | PC → objeto | `{ t:'info', info: { venueName, accepting, nowPlaying, upNext?, promo?, karaoke?, googleReview? } }` | cada cambio de canción, de la que sigue o de nombre. `upNext` (26 nov 2026) es la siguiente canción de la cola (`{ title, artist }` o `null`); un PC viejo que no la manda queda en `null`. `promo` y `karaoke` (3.8.0, `PromoCard` / `Karaoke`, ver arriba) y `googleReview` (3.9.0, `GoogleReviewInfo \| null`) también son opcionales y se limpian al guardar. En la nube **solo** viaja la tarjeta (`kind:'card'`): un flyer o cualquier imagen / URL de imagen / `data:` se descarta entero (`promo` queda `null`). El flyer con imagen solo existe en la LAN (`info.promo = { kind:'flyer', id, title? }`, `/api/promo/:id.jpg`) |
+| PC → objeto | `{ t:'chatreset' }` | v1.2 · el DJ borró el chat en cabina: la nube vacía el historial (la caja lo ve vacío en su próximo `GET …/chat`) |
+| objeto → PC | `{ t:'chatreset' }` | v1.2 · la caja (ADMIN) borró el chat: Proyecta vacía su chat local y lo muestra vacío (no responder con otro `chatreset`) |
 | PC → objeto | `{ t:'chat', text }` | mensaje del DJ (el objeto le pone id, `from:'dj'`, hora y lo guarda) |
 | PC → objeto | `{ t:'desk', desk: { djPresent, pending } }` | solo vinculado a un negocio, cuando cambia. Con DJ, `pending: []` |
 | PC → objeto | `{ t:'queue', … }` · `{ t:'ctlres', … }` · `{ t:'caps', caps }` | v1.1, ver «Control desde la caja y publicidad» |
@@ -195,7 +199,7 @@ Nube → Proyecta: `{ t:'ctl', id:<uuid>, action, args, queueVersion? }`
 | `volume` | `{ level: 0..100 }` |
 | `play` | `{ trackId }` (suena ya; `trackId` = `videoId` de una búsqueda) |
 | `enqueue` | `{ trackId, at: 'next' \| 'end' }` |
-| `remove` | `{ queueId }` — exige `queueVersion` |
+| `remove` | `{ queueId }` — exige `queueVersion` · v1.2: `{ now: true }` quita **la que suena** (sin `queueVersion`): salta a la siguiente y esa canción no vuelve a sonar |
 | `move` | `{ queueId, to: int }` — exige `queueVersion` (`to` = índice nuevo, 0 = la siguiente) |
 
 Proyecta → nube: `{ t:'ctlres', id, status:'ok'|'rejected', error?:'DJ_LOCKED'|'STALE_QUEUE'|'NOT_FOUND'|'BAD_ARGS'|'UNSUPPORTED', queueVersion }`
@@ -239,3 +243,12 @@ La nube guarda la última (máx. 100 filas en `upNext`) y la sirve en `GET /v1/m
 ### googleReview
 
 `googleReview` (3.9.0) pasa tal cual dentro de `info` (limpio: solo `https`) y se devuelve en `GET …/api/info` solo cuando existe (ausente = `null`).
+
+## v1.2 (diciembre 2026)
+
+Cambios que **no rompen v1.1**: un Proyecta que no los entienda los ignora y la caja sigue funcionando.
+
+- **Reseteo del chat.** La caja (solo ADMIN) llama `DELETE /v1/music/mine/chat`: la nube vacía el historial y manda `{ t:'chatreset' }` al PC. El DJ también puede borrarlo desde la cabina: manda `{ t:'chatreset' }` PC → nube. Quien tenga un cursor `since` viejo recibe `reset: true` con la lista (vacía) y debe reemplazar la suya.
+- **Quitar la que suena.** `ctl` `remove` con `args: { now: true }`, sin `queueVersion`. Proyecta pasa a la siguiente canción y la quitada no vuelve (ni se repone por autollenado). Sigue sujeto al candado (`DJ_LOCKED`) y al dedupe de `id`.
+- **Pedir canción con DJ en cabina.** `POST /v1/music/mine/request` entra como un pedido normal de cliente (`table: 'Caja'`, `guest` = nombre del usuario). Con DJ presente la caja oculta los controles de cola y solo pide y chatea; sin DJ sigue controlando la cola.
+- **Permisos de la caja.** El POS exige la función `music` (ADMIN y CAJERO por defecto) para cola, búsqueda, control, flyers y pedir; el candado del DJ manda sobre todo. Borrar el chat es solo de ADMIN. Los meseros no controlan la música.

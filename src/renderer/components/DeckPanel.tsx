@@ -16,6 +16,7 @@ import {
 import type { DeckId, VideoQualityTier } from '../../shared/types';
 import type { AudioFxId, FxBeatDivision, SamplerPadId } from '../audio/AudioDspEngine';
 import { HARMONIC_LABEL, harmonicMatch, shiftCamelot } from '../dj/HarmonicKey';
+import { formatTempoDeviation } from '../dj/tempoAndLoudness';
 import { useDeckStore } from '../store/useDeckStore';
 import {
   setDeckPitch,
@@ -77,6 +78,7 @@ interface DeckPanelProps {
   onTapBpm: (deck: DeckId) => void;
   onAdjustBpmHalfDouble: (deck: DeckId, factor: 0.5 | 2) => void;
   onSync: (deck: DeckId) => void;
+  onNormalizeTempo?: (deck: DeckId) => void;
   onCueDown?: (deck: DeckId) => void;
   onCueUp?: (deck: DeckId) => void;
   onJogNudge?: (deck: DeckId, multiplier: number) => void;
@@ -149,6 +151,7 @@ export function DeckPanel({
   onTapBpm,
   onAdjustBpmHalfDouble,
   onSync,
+  onNormalizeTempo,
   onCueDown,
   onCueUp,
   onJogNudge = () => {},
@@ -198,6 +201,11 @@ export function DeckPanel({
   const remaining = Math.max(0, deck.durationSec - deck.currentTimeSec);
   const isNearEnd = deck.playing && deck.durationSec > 20 && remaining <= 15;
   const effectiveBpm = deck.bpm ? Number((deck.bpm * (1 + deck.pitchPercent / 100)).toFixed(1)) : null;
+  const tempoDeviation = formatTempoDeviation(deck.bpm, deck.pitchPercent);
+  const triggerNormalize = () => {
+    if (onNormalizeTempo) onNormalizeTempo(deckId);
+    else onPitchChange(deckId, 0, deck.keyLock);
+  };
   const padModeIndex = Math.max(
     0,
     PAD_MODES.findIndex((m) => m.id === padMode)
@@ -447,6 +455,7 @@ export function DeckPanel({
               type="button"
               aria-pressed={deck.synced}
               onClick={() => onSync(deckId)}
+              title={deck.synced ? 'Desactivar SYNC y normalizar BPM' : 'Sincronizar BPM con el otro deck'}
               className={`relative rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
                 deck.synced
                   ? 'border-live/60 bg-live/20 text-live'
@@ -460,6 +469,30 @@ export function DeckPanel({
                 </span>
               ) : null}
             </button>
+            {tempoDeviation.shifted ? (
+              <>
+                <span
+                  className="rounded bg-deck-b/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-ink"
+                  title={
+                    tempoDeviation.originalBpmText
+                      ? `Original: ${tempoDeviation.originalBpmText} · Desfase: ${tempoDeviation.deltaPercentText}${tempoDeviation.deltaBpmText ? ` (${tempoDeviation.deltaBpmText})` : ''}`
+                      : `Desfase del tempo: ${tempoDeviation.deltaPercentText}`
+                  }
+                >
+                  {tempoDeviation.deltaBpmText ?? tempoDeviation.deltaPercentText}
+                </span>
+                <button
+                  type="button"
+                  onClick={triggerNormalize}
+                  aria-label={`Normalizar BPM Deck ${deckId}`}
+                  title="Normalizar al BPM original (0%)"
+                  className="inline-flex items-center gap-0.5 rounded border border-white/[0.1] bg-raised px-1.5 py-0.5 text-[10px] font-semibold text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
+                  Normalizar
+                </button>
+              </>
+            ) : null}
           </div>
 
           <div className="min-w-[64px] text-right font-mono-tabular leading-none @2xl:min-w-[88px]">
@@ -667,6 +700,16 @@ export function DeckPanel({
                 {deck.pitchPercent >= 0 ? '+' : ''}
                 {deck.pitchPercent.toFixed(1)}%
               </span>
+              {tempoDeviation.shifted ? (
+                <button
+                  type="button"
+                  onClick={triggerNormalize}
+                  title="Volver a 0.0%"
+                  className="rounded border border-white/[0.08] bg-raised px-1 py-0.5 font-mono-tabular text-[9px] font-semibold text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
+                >
+                  0%
+                </button>
+              ) : null}
             </div>
           </div>
 

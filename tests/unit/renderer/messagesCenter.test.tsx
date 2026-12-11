@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MessagesCenter } from '../../../src/renderer/components/MessagesCenter';
-import { useSongRequestStore } from '../../../src/renderer/store/useSongRequestStore';
+import { BoothCard } from '../../../src/renderer/components/SettingsAccount';
+import { tableLabel, useSongRequestStore } from '../../../src/renderer/store/useSongRequestStore';
 import type { ChatMessage, SongRequestsSnapshot } from '../../../src/shared/types';
 
 const INITIAL_SNAPSHOT = useSongRequestStore.getState().snapshot;
@@ -131,6 +132,38 @@ describe('MessagesCenter', () => {
     expect(screen.getByText('Texto 0')).toBeTruthy();
     expect(getChatHistoryDay).toHaveBeenLastCalledWith('2026-12-06', 200);
     expect(screen.queryByRole('button', { name: /Cargar m.s mensajes/ })).toBeNull();
+  });
+
+  it('asks for confirmation before Borrar chat, invokes resetRequestChat once, and toggles DJ lock in BoothCard', async () => {
+    const chat: ChatMessage[] = [
+      { id: 'm1', from: 'pos', author: 'Caja', text: 'Hola cabina', at: '2026-12-10T22:00:00.000Z' }
+    ];
+    useSongRequestStore.setState({ snapshot: makeLinkedSnapshot(chat) });
+
+    const resetRequestChat = vi.fn().mockResolvedValue({ success: true, data: makeLinkedSnapshot([]) });
+    const setRemoteLock = vi.fn().mockResolvedValue({
+      success: true,
+      data: { ...makeLinkedSnapshot([]), desk: { ...makeLinkedSnapshot([]).desk, remoteLock: true } }
+    });
+    (window as unknown as { tubedeckAPI: Record<string, unknown> }).tubedeckAPI = {
+      resetRequestChat,
+      setRemoteLock
+    };
+
+    render(<MessagesCenter />);
+    fireEvent.click(screen.getByRole('button', { name: /Mensajes de la caja/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Borrar chat' }));
+    expect(screen.getByText('¿Borrar el chat activo? También se limpia en la caja; el historial por fecha se conserva.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+
+    await waitFor(() => expect(resetRequestChat).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText('Hola cabina')).toBeNull());
+
+    cleanup();
+    render(<BoothCard />);
+    fireEvent.click(screen.getByLabelText(/Bloquear control remoto desde la caja/i));
+    await waitFor(() => expect(setRemoteLock).toHaveBeenCalledWith(true));
+    expect(tableLabel('Caja')).toBe('Caja');
   });
 
 });

@@ -1,6 +1,12 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipcChannels';
 import type {
+  CloudQueueSnapshot,
+  CtlDispatchPayload,
+  CtlReplyPayload,
+  ResolvedCloudPromo
+} from '../shared/lantifyControl';
+import type {
   AutomixInsights,
   KaraokeFlags,
   KaraokeLyricsResult,
@@ -190,6 +196,20 @@ export interface TubeDeckAPI {
   rotateLocalRequestKey: () => Promise<Result<SongRequestsSnapshot>>;
   /** The booth: with a DJ (decides in Proyecta) or without (Lantify POS decides / autopilot). */
   setDjPresent: (present: boolean) => Promise<Result<SongRequestsSnapshot>>;
+  /** Locks remote control (`ctl`) from the Lantify POS cash register. */
+  setRemoteLock: (locked: boolean) => Promise<Result<SongRequestsSnapshot>>;
+  /** DJ clears all chat history in booth and notifies Lantify POS (`chatreset`). */
+  resetRequestChat: () => Promise<Result<SongRequestsSnapshot>>;
+  /** Sends the latest queue snapshot for Lantify POS (`t: 'queue'`). */
+  reportCloudQueueState: (snapshot: CloudQueueSnapshot) => Promise<Result<void>>;
+  /** Subscribes to remote control (`ctl`) commands forwarded from Lantify POS. */
+  onCloudCtlCommand: (cb: (payload: CtlDispatchPayload) => void) => () => void;
+  /** Sends the execution result of a remote control (`ctl`) command back to main. */
+  replyCloudCtlCommand: (reply: CtlReplyPayload) => Promise<Result<void>>;
+  /** Lists the active Lantify cloud flyers cached locally. */
+  getCloudFlyers: () => Promise<Result<ResolvedCloudPromo[]>>;
+  /** Subscribes to updates of Lantify cloud flyers. */
+  onCloudFlyers: (cb: (items: ResolvedCloudPromo[]) => void) => () => void;
   /** Tells Lantify POS about a song that failed to load (only when no DJ is in the booth). */
   sendRequestAlert: (alert: { kind: 'load_failed' | 'skipped' | 'info'; text: string }) => Promise<Result<void>>;
   /** Venue logo for the Screen 2 QR card (file picker). */
@@ -342,6 +362,13 @@ const api: TubeDeckAPI = {
   linkCloudRequests: (code) => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_REQUESTS_LINK, { code }),
   unregisterCloudRequests: () => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_REQUESTS_UNREGISTER),
   setDjPresent: (present) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_DJ_PRESENT, present),
+  setRemoteLock: (locked) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_REMOTE_LOCK, locked),
+  resetRequestChat: () => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CHAT_RESET),
+  reportCloudQueueState: (snapshot) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_QUEUE_STATE, snapshot),
+  onCloudCtlCommand: (cb) => subscribeChannel(IPC_CHANNELS.REQUESTS_CTL_COMMAND, cb),
+  replyCloudCtlCommand: (reply) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CTL_REPLY, reply),
+  getCloudFlyers: () => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CLOUD_FLYERS),
+  onCloudFlyers: (cb) => subscribeChannel(IPC_CHANNELS.REQUESTS_CLOUD_FLYERS_EVENT, cb),
   sendRequestAlert: (alert) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_ALERT, alert),
   pickVenueLogo: () => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_PICK_LOGO),
   openGoogleReviewUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_OPEN_REVIEW_URL, url),

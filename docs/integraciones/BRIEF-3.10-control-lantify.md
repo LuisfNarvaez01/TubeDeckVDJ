@@ -52,3 +52,37 @@ El lado Lantify ya está hecho (nube `cloud/api-worker/src/music.ts`, servidor d
 5. No cambies `docs/integraciones/lantify-musica.md` sin avisar: si necesitas ajustar el contrato, déjalo en la bitácora como **Pendiente para Lantify** (se cambia en los dos repos a la vez).
 
 Al terminar: entrada en la Bitácora de `AGENTS.md`, versión 3.10.0 en `package.json` solo si Luis lo pide, y recuerda que la nube nueva (con `ctl`/`queue`/`promos`) la despliega Claude Code con el OK de Luis **antes** de publicar Proyecta 3.10.
+
+---
+
+# v1.2 (2026-12-10) · añadidos al mismo trabajo de 3.10
+
+**Contrato:** `docs/integraciones/lantify-musica.md` sección «v1.2» (idéntico en los dos repos). Léela antes de empezar. Lo de arriba sigue igual; esto se suma, y todo se entrega en 3.10.
+
+El lado Lantify ya está hecho (nube `music.ts`: `DELETE /v1/music/mine/chat`, `POST /v1/music/mine/request`, `remove {now:true}`; POS: pestañas Proyecta en Oficina, diálogo Música de la caja, botón «Borrar chat»). Falta Proyecta.
+
+## 6. `chatreset` en los dos sentidos (`CloudMusicConnector.ts` + el chat de la cabina)
+- **Nube → Proyecta:** llega `{ t:'chatreset' }` (la caja, solo ADMIN, borró el chat). Vacía el chat local (memoria y disco si lo guardas) y muestra el panel de chat vacío. **No respondas con otro `chatreset`** (haría un bucle).
+- **Proyecta → nube:** agrega un botón «Borrar chat» en el panel de chat de la cabina, con confirmación («¿Borrar todo el chat? También se borra en la caja.»). Al confirmar, vacía el chat local y manda `{ t:'chatreset' }` por el socket. La nube vacía su historial y la caja lo ve vacío en el siguiente sondeo (5 s).
+- Valida con zod como el resto de marcos; un `chatreset` con campos extra se acepta e ignora los extra.
+- Un Proyecta sin esto sigue funcionando: la caja solo borra su lado y el DJ conserva su historial.
+
+## 7. Quitar la que suena: `ctl` `remove` con `args: { now: true }`
+- Se agrega a la tabla de acciones: `remove { now:true }` **sin `queueVersion`**. Hoy `remove` exige `queueId` + `queueVersion`; `now:true` es otra forma válida (no mezclar: si vienen `now` y `queueId`, gana `now`).
+- Comportamiento: salta a la siguiente canción de la cola (igual que `next`, con la misma transición) y la canción quitada **no vuelve** (no se repone por autollenado ni por piloto automático en esa sesión). Si no suena nada → `rejected` / `NOT_FOUND`.
+- Respeta el candado (`DJ_LOCKED`), el dedupe de `id` y sube `queue.version` como cualquier cambio de cola.
+- Reutiliza el servicio que ya ejecuta `next`; solo agrega la marca de «descartada» para el historial de la sesión.
+
+## 8. Pedido desde la caja (sin cambios de protocolo)
+- Con DJ en cabina la caja pide una canción como un cliente: llega por el flujo normal de pedidos (`req` `op:'request'`) con `table:'Caja'` y `guest` = nombre del cajero, `client` = `pos-caja-<tenant>`. Verifica que tu flujo de pedidos acepte ese `client` (16 a 64 caracteres `[A-Za-z0-9_-]`) y que la pantalla de pedidos del DJ muestre «Caja · <nombre>».
+
+## Pruebas v1.2 (vitest, sin Electron)
+- `chatreset` entrante vacía el chat y no responde; el botón «Borrar chat» manda un solo `chatreset`.
+- `remove {now:true}`: salta a la siguiente, la quitada no vuelve, sin `queueVersion`; con candado → `DJ_LOCKED`; sin nada sonando → `NOT_FOUND`; mismo `id` dos veces → un solo salto.
+- Pedido con `table:'Caja'` aparece en la lista del DJ.
+
+## Criterios de «listo» v1.2
+1. En la caja (Oficina → Proyecta → En vivo, o botón Música), «Quitar la que suena» salta la canción y no vuelve.
+2. «Borrar chat» en Oficina vacía el chat de la cabina; «Borrar chat» en la cabina lo vacía en la caja.
+3. Con DJ en cabina, «Pedir canción» en la caja deja un pedido pendiente en la cabina.
+4. Anota en la Bitácora de `AGENTS.md` y deja el contrato intacto (si necesitas cambiarlo, «Pendiente para Lantify»).

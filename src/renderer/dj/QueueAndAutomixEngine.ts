@@ -21,7 +21,7 @@ import {
   type TandaStatus
 } from './pulso/tandaPlanner';
 
-export type QueueSource = 'user' | 'youtube-radio' | 'local' | 'request';
+export type QueueSource = 'user' | 'youtube-radio' | 'local' | 'request' | 'lantify';
 
 /** A guest asked for this song from the table QR (Lantify POS). */
 export interface QueueRequestInfo {
@@ -224,10 +224,20 @@ export class QueueAndAutomixEngine {
   private energyProfile: EnergyProfile = 'auto';
   private activeTandaSize: TandaSize = 'standard';
   private nextGenreHint: Genre | null = null;
+  private queueVersion = 0;
   private activeScheduleSlot: PulsoScheduleSlot | null = null;
   private lastGenreSearchMs = -Infinity;
   private pendingOutro = false;
   private forcedTurn = false;
+
+  getQueueVersion(): number {
+    return this.queueVersion;
+  }
+
+  bumpQueueVersion(): number {
+    this.queueVersion += 1;
+    return this.queueVersion;
+  }
 
   hasPendingOutro(): boolean {
     return this.pendingOutro;
@@ -325,6 +335,27 @@ export class QueueAndAutomixEngine {
     } else {
       this.queue.push(item);
     }
+    this.queueVersion += 1;
+    return item;
+  }
+
+  /** Inserts a track at `'next'` (right after any preloaded/loaded deck item) or `'end'`. */
+  enqueueAt(track: YouTubeTrack, source: QueueSource, at: 'next' | 'end'): QueueItem {
+    const item: QueueItem = {
+      queueId: this.nextId(),
+      track,
+      status: 'pending',
+      source
+    };
+    if (at === 'next') {
+      let targetIdx = this.queue.findIndex((q) => q.status === 'pending' || q.status === 'failed');
+      if (targetIdx === -1) targetIdx = this.queue.length;
+      item.pinned = true;
+      this.queue.splice(targetIdx, 0, item);
+    } else {
+      this.queue.push(item);
+    }
+    this.queueVersion += 1;
     return item;
   }
 
@@ -367,6 +398,19 @@ export class QueueAndAutomixEngine {
     const [moved] = this.queue.splice(fromIndex, 1);
     moved.pinned = true;
     this.queue.splice(toIndex, 0, moved);
+    this.queueVersion += 1;
+  }
+
+  /** Moves a queue item by ID, clamping `toIndex` cleanly to the end. Returns false if missing. */
+  moveById(queueId: string, toIndex: number): boolean {
+    const idx = this.queue.findIndex((q) => q.queueId === queueId);
+    if (idx === -1) return false;
+    const clampedTo = Math.max(0, Math.min(Math.floor(toIndex), this.queue.length - 1));
+    const [moved] = this.queue.splice(idx, 1);
+    moved.pinned = true;
+    this.queue.splice(clampedTo, 0, moved);
+    this.queueVersion += 1;
+    return true;
   }
 
   moveToNext(queueId: string): void {
@@ -383,6 +427,7 @@ export class QueueAndAutomixEngine {
     this.queue.splice(idx, 1);
     const adjusted = idx < targetIdx ? targetIdx - 1 : targetIdx;
     this.queue.splice(adjusted, 0, item);
+    this.queueVersion += 1;
   }
 
   interleaveBySource(): void {
@@ -397,14 +442,19 @@ export class QueueAndAutomixEngine {
       if (local[i]) zipped.push(local[i]);
     }
     this.queue = [...pinned, ...zipped];
+    this.queueVersion += 1;
   }
 
   remove(queueId: string): void {
+    const before = this.queue.length;
     this.queue = this.queue.filter((q) => q.queueId !== queueId);
     for (const deck of ['A', 'B'] as DeckId[]) {
       if (this.preloadedForDeck[deck] === queueId) {
         delete this.preloadedForDeck[deck];
       }
+    }
+    if (this.queue.length !== before) {
+      this.queueVersion += 1;
     }
   }
 
@@ -417,10 +467,12 @@ export class QueueAndAutomixEngine {
   }
 
   clear(): void {
+    const hadItems = this.queue.length > 0;
     this.queue = [];
     this.preloadedForDeck = {};
     this.transitionedForDeck = {};
     this.radioPool = [];
+    if (hadItems) this.queueVersion += 1;
   }
 
   getQueue(): QueueItem[] {
@@ -576,12 +628,14 @@ export class QueueAndAutomixEngine {
       }
     }
     const key = looseSongKey(track.title);
+    const before = this.queue.length;
     this.queue = this.queue.filter(
       (q) =>
         q.status === 'loaded' ||
         q.status === 'preloading' ||
         (q.track.videoId !== track.videoId && (!key || looseSongKey(q.track.title) !== key))
     );
+    if (this.queue.length !== before) this.queueVersion += 1;
     this.preloadedForDeck[deck] = MANUAL_DECK_CLAIM;
     this.transitionedForDeck[deck] = false;
   }
@@ -590,7 +644,9 @@ export class QueueAndAutomixEngine {
   releaseDeck(deck: DeckId): void {
     const previous = this.preloadedForDeck[deck];
     if (previous && previous !== MANUAL_DECK_CLAIM) {
+      const before = this.queue.length;
       this.queue = this.queue.filter((q) => q.queueId !== previous);
+      if (this.queue.length !== before) this.queueVersion += 1;
     }
     delete this.preloadedForDeck[deck];
     this.transitionedForDeck[deck] = false;
@@ -634,7 +690,11 @@ export class QueueAndAutomixEngine {
       }
       return true;
     });
-    return this.queue.length !== before;
+    if (this.queue.length !== before) {
+      this.queueVersion += 1;
+      return true;
+    }
+    return false;
   }
 
   /** Song key of every track that was loaded, to match re-uploads of the song on air. */
@@ -1005,7 +1065,9 @@ export class QueueAndAutomixEngine {
       const onAirClaim = this.preloadedForDeck[activeDeck];
       delete this.preloadedForDeck[activeDeck];
       if (onAirClaim && onAirClaim !== MANUAL_DECK_CLAIM) {
+        const before = this.queue.length;
         this.queue = this.queue.filter((q) => q.queueId !== onAirClaim);
+        if (this.queue.length !== before) this.queueVersion += 1;
       }
       this.pruneStale(context.activeVideoId);
 
@@ -1065,7 +1127,9 @@ export class QueueAndAutomixEngine {
           if (!nextPending) break;
 
           if (nextPending.source === 'youtube-radio' && this.wasSongPlayed(nextPending.track)) {
+            const before = this.queue.length;
             this.queue = this.queue.filter((q) => q.queueId !== nextPending?.queueId);
+            if (this.queue.length !== before) this.queueVersion += 1;
             continue;
           }
 
@@ -1147,7 +1211,9 @@ export class QueueAndAutomixEngine {
         }
         this.clearPendingOutro();
         callbacks.onTransitionStarted?.(activeDeck, inactiveDeck);
+        const before = this.queue.length;
         this.queue = this.queue.filter((q) => q.queueId !== loadedQueueId);
+        if (this.queue.length !== before) this.queueVersion += 1;
         delete this.preloadedForDeck[inactiveDeck];
         this.transitionedForDeck[inactiveDeck] = false;
       }

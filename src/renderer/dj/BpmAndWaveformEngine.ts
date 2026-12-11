@@ -47,42 +47,81 @@ export class BpmAndWaveformEngine {
     );
     if (maxLag <= minLag) return null;
 
+    let maxVal = -Infinity;
+    let minVal = Infinity;
+    for (const v of energySamples) {
+      if (v > maxVal) maxVal = v;
+      if (v < minVal) minVal = v;
+    }
+    if (maxVal <= 0 || maxVal - minVal <= 1e-7) return null;
+
+    // Buffering silence dropouts create near-zero plateaus amid music; skip noisy partial buffers.
+    const dropoutThreshold = maxVal * 0.005;
+    let silentCount = 0;
+    for (const v of energySamples) {
+      if (v <= dropoutThreshold) silentCount += 1;
+    }
+    if (silentCount / energySamples.length > 0.45) return null;
+
+    // Positive onset flux highlights beat attacks rather than sustained bass notes or buffering plateaus.
+    const flux = new Array<number>(energySamples.length);
+    flux[0] = Math.max(0, energySamples[0] - minVal);
+    for (let i = 1; i < energySamples.length; i += 1) {
+      flux[i] = Math.max(0, energySamples[i] - energySamples[i - 1]);
+    }
+
     let mean = 0;
-    for (const s of energySamples) mean += s;
-    mean /= energySamples.length;
-    const variance = energySamples.reduce((sum, value) => sum + (value - mean) ** 2, 0);
-    if (variance <= Number.EPSILON * energySamples.length) return null;
+    for (const s of flux) mean += s;
+    mean /= flux.length;
+    const variance = flux.reduce((sum, value) => sum + (value - mean) ** 2, 0);
+    if (variance <= Number.EPSILON * flux.length) return null;
+
+    const normCorrAtLag = (lag: number): number => {
+      const n = flux.length - lag;
+      if (n <= 0) return -Infinity;
+      let cov = 0;
+      let leftEnergy = 0;
+      let rightEnergy = 0;
+      for (let i = 0; i < n; i += 1) {
+        const a = flux[i] - mean;
+        const b = flux[i + lag] - mean;
+        cov += a * b;
+        leftEnergy += a * a;
+        rightEnergy += b * b;
+      }
+      const denom = Math.sqrt(leftEnergy * rightEnergy);
+      return denom > 0 ? cov / denom : -Infinity;
+    };
 
     let bestLag = -1;
-    let bestCorr = -Infinity;
+    let bestNorm = -Infinity;
+    const normByLag = new Map<number, number>();
 
     for (let lag = minLag; lag <= maxLag; lag += 1) {
-      let sum = 0;
-      let count = 0;
-      for (let i = 0; i < energySamples.length - lag; i += 1) {
-        sum += (energySamples[i] - mean) * (energySamples[i + lag] - mean);
-        count += 1;
-      }
-      const corr = count > 0 ? sum / count : 0;
-      if (corr > bestCorr) {
-        bestCorr = corr;
+      const norm = normCorrAtLag(lag);
+      normByLag.set(lag, norm);
+      if (norm > bestNorm) {
+        bestNorm = norm;
         bestLag = lag;
       }
     }
 
-    if (bestLag <= 0 || bestCorr <= 0) return null;
-    const bpm = 60 / (bestLag * sampleIntervalSec);
-    let leftEnergy = 0;
-    let rightEnergy = 0;
-    for (let i = 0; i < energySamples.length - bestLag; i += 1) {
-      leftEnergy += (energySamples[i] - mean) ** 2;
-      rightEnergy += (energySamples[i + bestLag] - mean) ** 2;
+    if (bestLag <= 0 || bestNorm <= 0) return null;
+
+    // Disambiguate double-tempo (e.g. 160-180 BPM) when the true musical sub-harmonic (80-90 BPM) is strong.
+    let chosenLag = bestLag;
+    let chosenNorm = bestNorm;
+    if (60 / (bestLag * sampleIntervalSec) > 142 && 2 * bestLag <= maxLag) {
+      const doubleLag = 2 * bestLag;
+      const doubleNorm = normByLag.get(doubleLag) ?? normCorrAtLag(doubleLag);
+      if (doubleNorm >= bestNorm * 0.72) {
+        chosenLag = doubleLag;
+        chosenNorm = doubleNorm;
+      }
     }
-    // Normalize the selected lag's autocorrelation so confidence is independent of volume.
-    const denominator = Math.sqrt(leftEnergy * rightEnergy);
-    const confidence = denominator > 0
-      ? Math.max(0, Math.min(1, bestCorr * (energySamples.length - bestLag) / denominator))
-      : 0;
+
+    const bpm = 60 / (chosenLag * sampleIntervalSec);
+    const confidence = Math.max(0, Math.min(1, chosenNorm));
     return { bpm: Number(bpm.toFixed(1)), confidence };
   }
 

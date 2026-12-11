@@ -4,8 +4,11 @@
  * "local" serves the page on the venue WiFi, "off" closes both. Snapshots for the
  * renderer are coalesced so a burst of changes sends one IPC message.
  */
+import path from 'path';
+import type { CloudQueueSnapshot, CtlErrorCode, ParsedCtlCommand, ResolvedCloudPromo } from '../../shared/lantifyControl';
 import type { SongRequestMode, SongRequestsSnapshot, YouTubeTrack } from '../../shared/types';
 import { ChatHistoryService, type ChatHistoryDb } from './ChatHistoryService';
+import { CloudFlyersService } from './CloudFlyersService';
 import { CloudMusicConnector, type HostSocket, type MusicHttp } from './CloudMusicConnector';
 import { GuestGateway } from './GuestGateway';
 import { PromoService } from './PromoService';
@@ -24,6 +27,12 @@ export interface SongRequestsModuleDeps {
   search: (query: string) => Promise<YouTubeTrack[]>;
   getTasteSnapshot: () => Pick<TasteSnapshot, 'dislikedVideoIds' | 'blockedNames'>;
   onSnapshot: (snapshot: SongRequestsSnapshot) => void;
+  onFlyersChange?: (items: ResolvedCloudPromo[]) => void;
+  onCtl?: (
+    cmd: ParsedCtlCommand,
+    resolvedTrack: YouTubeTrack | null
+  ) => Promise<{ status: 'ok' | 'rejected'; error?: CtlErrorCode; queueVersion: number } | null>;
+  flyersCacheDir?: string;
   karaoke?: KaraokeService;
 }
 
@@ -31,12 +40,16 @@ export interface SongRequestsModule {
   hub: SongRequestsService;
   cloud: CloudMusicConnector;
   local: LocalRequestServer;
+  flyers: CloudFlyersService;
   chatHistory: ChatHistoryService | null;
   snapshot: () => SongRequestsSnapshot;
   setMode: (mode: SongRequestMode) => Promise<SongRequestsSnapshot>;
   /** Printable QR sheet for the active mode. */
   buildTableSheet: (tables: number) => Promise<string>;
   clearChat: () => SongRequestsSnapshot;
+  resetChat: () => SongRequestsSnapshot;
+  setRemoteLock: (locked: boolean) => SongRequestsSnapshot;
+  reportQueueState: (snapshot: CloudQueueSnapshot) => void;
   checkDayRollover: (nowMs?: number) => boolean;
   start: () => void;
   stop: () => Promise<void>;
@@ -68,6 +81,13 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
 
   const resolvedDb = deps.db ?? (isChatHistoryDb(deps.settings) ? deps.settings : null);
   const chatHistory = deps.chatHistory ?? (resolvedDb ? new ChatHistoryService(resolvedDb) : null);
+  const flyers = new CloudFlyersService({
+    settings: deps.settings,
+    cacheDir: deps.flyersCacheDir ?? path.join(process.cwd(), '.cloud-flyers-cache')
+  });
+  if (deps.onFlyersChange) {
+    flyers.onChange(deps.onFlyersChange);
+  }
 
   const hub = new SongRequestsService({
     settings: deps.settings,
@@ -89,6 +109,8 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     gateway,
     karaoke: deps.karaoke,
     chatHistory: chatHistory ?? undefined,
+    flyers,
+    onCtl: deps.onCtl,
     settings: deps.settings,
     http: deps.http,
     openSocket: deps.openSocket,
@@ -134,6 +156,7 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     hub,
     cloud,
     local,
+    flyers,
     chatHistory,
     snapshot,
     setMode: async (mode) => {
@@ -147,11 +170,23 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
       cloud.clearChat('manual');
       return snapshot();
     },
+    resetChat: () => {
+      cloud.resetChat();
+      return snapshot();
+    },
+    setRemoteLock: (locked) => {
+      hub.setRemoteLock(locked);
+      return snapshot();
+    },
+    reportQueueState: (queueSnapshot) => {
+      cloud.reportQueueState(queueSnapshot);
+    },
     checkDayRollover: (nowMs?: number) => cloud.checkDayRollover(nowMs),
     start: () => {
       if (rolloverTimer) return;
       cloud.clearChat('startup');
       scheduleRollover();
+      void flyers.init();
       void applyMode(hub.getMode());
     },
     stop: async () => {
