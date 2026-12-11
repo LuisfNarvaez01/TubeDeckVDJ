@@ -175,3 +175,58 @@ export function evaluateBpmSampleGate(
   }
   return { accept: true, reset: false };
 }
+
+export interface SmartSyncResult {
+  effectiveBaseBpm: number;
+  rate: number;
+  pitchPercent: number;
+  octaveAdjusted: boolean;
+}
+
+/**
+ * VirtualDJ-style BPM sync with automatic half/double octave matching (e.g. 68.5 BPM -> 137 BPM
+ * to sync cleanly against 135 BPM instead of pegging pitch at +50%).
+ */
+export function computeSmartSync(slaveBpm: number, targetMasterBpm: number): SmartSyncResult {
+  if (
+    !Number.isFinite(slaveBpm) ||
+    !Number.isFinite(targetMasterBpm) ||
+    slaveBpm <= 0 ||
+    targetMasterBpm <= 0
+  ) {
+    return { effectiveBaseBpm: slaveBpm || 0, rate: 1, pitchPercent: 0, octaveAdjusted: false };
+  }
+
+  const rawCandidates = [slaveBpm * 0.5, slaveBpm, slaveBpm * 2];
+  const plausible = rawCandidates.filter((c) => c >= 55 && c <= 220);
+  const candidates = plausible.length > 0 ? plausible : [slaveBpm];
+
+  let chosen = slaveBpm;
+  let bestDelta = Infinity;
+  for (const cand of candidates) {
+    const delta = Math.abs(targetMasterBpm / cand - 1);
+    if (delta < bestDelta - 1e-6 || (Math.abs(delta - bestDelta) <= 1e-6 && cand === slaveBpm)) {
+      bestDelta = delta;
+      chosen = cand;
+    }
+  }
+
+  const effectiveBaseBpm = Number(chosen.toFixed(1));
+  const rate = Math.min(1.5, Math.max(0.5, Number((targetMasterBpm / effectiveBaseBpm).toFixed(4))));
+  const pitchPercent = Number(((rate - 1) * 100).toFixed(1));
+  return {
+    effectiveBaseBpm,
+    rate,
+    pitchPercent,
+    octaveAdjusted: Math.abs(effectiveBaseBpm - slaveBpm) >= 0.05
+  };
+}
+
+/**
+ * Converts a live heard BPM tapped by the DJ while pitch is shifted back to the track's true original BPM.
+ */
+export function computeOriginalBpmFromTap(tappedBpm: number, pitchPercent: number): number {
+  const rate = Math.max(0.5, Math.min(1.5, 1 + (Number.isFinite(pitchPercent) ? pitchPercent : 0) / 100));
+  const original = tappedBpm / rate;
+  return Number(Math.min(240, Math.max(40, original)).toFixed(1));
+}

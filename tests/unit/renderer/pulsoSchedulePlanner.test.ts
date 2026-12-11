@@ -3,12 +3,15 @@ import type { YouTubeTrack } from '../../../src/shared/types';
 import { QueueAndAutomixEngine } from '../../../src/renderer/dj/QueueAndAutomixEngine';
 import { pickBest, scoreCandidate } from '../../../src/renderer/dj/automix/scoreCandidate';
 import {
+  GENRE_SEARCH_QUERIES,
+  SELECTABLE_PULSO_GENRES,
   chooseScheduledNextGenre,
   createDefaultBarSchedule,
   formatMinuteHHMM,
   getActiveScheduleSlot,
   isMinuteInRange,
   parseHHMMToMinute,
+  pickGenreSearchQuery,
   sanitizeScheduleSlots,
   type PulsoScheduleSlot
 } from '../../../src/renderer/dj/pulso/schedulePlanner';
@@ -198,5 +201,30 @@ describe('Pulso schedulePlanner & smart scoring', () => {
       expect.objectContaining({ videoId: 'regYT123456' })
     );
     expect(engine.getPulsoStatus(slotTime).activeScheduleSlot?.label).toBe('Reggaetón y Champeta');
+  });
+
+  it('rejects unknown-genre tracks during strict scheduled slots and queries iconic artists instead of mix/hit compilations', () => {
+    const unknown = makeTrack('unk00000001', 'Cancion Sin Genero', 'Canal X');
+    expect(
+      scoreCandidate(
+        {
+          recent: [{ videoId: 'v0', title: 'Provenza', channel: 'Karol G', genre: 'reggaeton' }],
+          runTarget: 3,
+          lastPlayedAt: new Map(),
+          insights: null,
+          now: Date.now(),
+          pulsoEnabled: true,
+          allowedGenres: ['reggaeton']
+        },
+        unknown
+      )
+    ).toMatchObject({ accepted: false, reason: 'fuera de horario' });
+
+    for (const genre of SELECTABLE_PULSO_GENRES) {
+      const q = pickGenreSearchQuery(genre, () => 0.25);
+      expect(q.length).toBeGreaterThan(4);
+      expect(/\b(mix|playlist|top\s*hits|compilaci[oó]n)\b/i.test(q)).toBe(false);
+      expect(/\b(mix|playlist|top\s*hits)\b/i.test(GENRE_SEARCH_QUERIES[genre])).toBe(false);
+    }
   });
 });

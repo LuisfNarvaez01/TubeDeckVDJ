@@ -39,8 +39,10 @@ describe('DeckPanel (Full DJ Controls)', () => {
     const onToggleSlip = vi.fn();
 
     useDeckStore.getState().setDeckPatch('A', {
+      bpm: 120,
       hotCues: [{ slot: 2, timeSec: 42, label: 'Cue 2', color: '#10B981' }]
     });
+    useDeckStore.getState().setDeckPatch('B', { bpm: 122 });
 
     render(
       <DeckPanel
@@ -205,17 +207,25 @@ describe('DeckPanel (Full DJ Controls)', () => {
     expect(onHotCueTrigger).toHaveBeenLastCalledWith('A', 1);
   });
 
-  it('shows BPM and percentage offset when pitch is shifted and triggers normalize callbacks', () => {
+  it('renders VirtualDJ-style compact BPM panel with always-visible Normalizar, ÷2/×2, live TAP count, and manual BPM/Reanalyze editor', () => {
     const onPitchChange = vi.fn();
     const onNormalizeTempo = vi.fn();
+    const onAdjustBpmHalfDouble = vi.fn();
+    const onTapBpm = vi.fn();
+    const onSetManualBpm = vi.fn();
+    const onReanalyzeBpm = vi.fn();
 
+    // Neutral state: Normalizar is still rendered (disabled at 0%) and ÷2/×2 are always present
     useDeckStore.getState().setDeckPatch('A', {
-      bpm: 100,
-      pitchPercent: 5,
-      synced: true
+      bpm: 68.5,
+      pitchPercent: 0,
+      synced: false
+    });
+    useDeckStore.getState().setDeckPatch('B', {
+      bpm: 135
     });
 
-    render(
+    const { rerender } = render(
       <DeckPanel
         deckId="A"
         onTogglePlay={vi.fn()}
@@ -229,16 +239,73 @@ describe('DeckPanel (Full DJ Controls)', () => {
         onToggleLoopExit={vi.fn()}
         onLoopIn={vi.fn()}
         onLoopOut={vi.fn()}
-        onTapBpm={vi.fn()}
-        onAdjustBpmHalfDouble={vi.fn()}
+        onTapBpm={onTapBpm}
+        onAdjustBpmHalfDouble={onAdjustBpmHalfDouble}
+        onSetManualBpm={onSetManualBpm}
+        onReanalyzeBpm={onReanalyzeBpm}
         onSync={vi.fn()}
       />
     );
 
-    expect(screen.getByText(/\+5\.0 BPM/)).toBeTruthy();
-    expect(screen.getByText(/\+5\.0%/)).toBeTruthy();
+    const normalizeNeutral = screen.getByRole('button', { name: /Normalizar/i }) as HTMLButtonElement;
+    expect(normalizeNeutral.disabled).toBe(true);
 
-    const normalizeBtn = screen.getByRole('button', { name: /Normalizar/i });
+    fireEvent.click(screen.getByRole('button', { name: '×2' }));
+    expect(onAdjustBpmHalfDouble).toHaveBeenCalledWith('A', 2);
+
+    fireEvent.click(screen.getByRole('button', { name: '÷2' }));
+    expect(onAdjustBpmHalfDouble).toHaveBeenCalledWith('A', 0.5);
+
+    const tapBtn = screen.getByRole('button', { name: 'TAP' });
+    fireEvent.click(tapBtn);
+    expect(onTapBpm).toHaveBeenCalledWith('A');
+    expect(tapBtn.textContent).toContain('TAP·1');
+
+    // Open BPM manual editor popover, edit to 128 and reanalyze
+    fireEvent.click(screen.getByRole('button', { name: 'Editar BPM Deck A' }));
+    const input = screen.getByLabelText('Valor BPM Deck A') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '128' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
+    expect(onSetManualBpm).toHaveBeenCalledWith('A', 128);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar BPM Deck A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reanalizar BPM automáticamente' }));
+    expect(onReanalyzeBpm).toHaveBeenCalledWith('A');
+
+    // Shifted state: shows BPM & percentage deviation and enables Normalizar
+    act(() => {
+      useDeckStore.getState().setDeckPatch('A', {
+        bpm: 100,
+        pitchPercent: 5,
+        synced: true
+      });
+    });
+    rerender(
+      <DeckPanel
+        deckId="A"
+        onTogglePlay={vi.fn()}
+        onSeek={vi.fn()}
+        onToggleCueMonitor={vi.fn()}
+        onPitchChange={onPitchChange}
+        onNormalizeTempo={onNormalizeTempo}
+        onHotCueTrigger={vi.fn()}
+        onHotCueClear={vi.fn()}
+        onAutoLoop={vi.fn()}
+        onToggleLoopExit={vi.fn()}
+        onLoopIn={vi.fn()}
+        onLoopOut={vi.fn()}
+        onTapBpm={onTapBpm}
+        onAdjustBpmHalfDouble={onAdjustBpmHalfDouble}
+        onSetManualBpm={onSetManualBpm}
+        onReanalyzeBpm={onReanalyzeBpm}
+        onSync={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('+5.0% (+5.0 BPM)')).toBeTruthy();
+
+    const normalizeBtn = screen.getByRole('button', { name: /Normalizar/i }) as HTMLButtonElement;
+    expect(normalizeBtn.disabled).toBe(false);
     fireEvent.click(normalizeBtn);
     expect(onNormalizeTempo).toHaveBeenCalledWith('A');
   });

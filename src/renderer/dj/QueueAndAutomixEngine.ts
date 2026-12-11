@@ -1,4 +1,5 @@
 import { looseSongKey } from '../../shared/songIdentity';
+import { isIndividualSong } from '../../shared/songQuality';
 import { pickSimilarTrack } from './localFallback';
 import type { AutomixInsights, DeckId, YouTubeTrack } from '../../shared/types';
 import { genreOf, type Genre } from './automix/genreOf';
@@ -827,7 +828,7 @@ export class QueueAndAutomixEngine {
       }
       const seen = new Set<string>();
       this.radioPool = fetched.filter((t) => {
-        if (!isFresh(t) || (smart && !passesQuality(t))) return false;
+        if (!isFresh(t) || !isIndividualSong(t) || (smart && !passesQuality(t))) return false;
         const key = looseSongKey(t.title) || t.videoId;
         if (seen.has(key)) return false;
         seen.add(key);
@@ -892,7 +893,7 @@ export class QueueAndAutomixEngine {
             this.radioPool.map((t) => looseSongKey(t.title) || t.videoId)
           );
           for (const t of genreTracks) {
-            if (!isFresh(t) || !passesQuality(t)) continue;
+            if (!isFresh(t) || !isIndividualSong(t) || !passesQuality(t)) continue;
             const k = looseSongKey(t.title) || t.videoId;
             if (existingKeys.has(k)) continue;
             existingKeys.add(k);

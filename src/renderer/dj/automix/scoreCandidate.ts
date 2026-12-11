@@ -153,7 +153,7 @@ export function scoreCandidate(ctx: ScoreContext, track: YouTubeTrack): Scored {
       ? new Set(ctx.allowedGenres)
       : null;
 
-  if (allowedSet && genre !== 'otros' && !allowedSet.has(genre)) {
+  if (allowedSet && !allowedSet.has(genre)) {
     return no('fuera de horario');
   }
 

@@ -128,6 +128,7 @@ export class DualDeckMediaSync {
 
   private basePlaybackRate = 1;
   private tempBendMultiplier = 1;
+  private keyLock = true;
   private lastDriftCorrectionMs = -Infinity;
 
   private lastHealthAudioTime = 0;
@@ -215,6 +216,8 @@ export class DualDeckMediaSync {
     this.videoEl.src = this.muxedFallbackUrl;
     this.videoEl.currentTime = 0;
     this.videoEl.load();
+    this.applyEffectivePlaybackRate();
+    this.applyPreservesPitch();
     await waitForCanPlay(this.videoEl, this.canPlayTimeoutMs);
     this.onMuxedFallback?.(reason);
   }
@@ -295,6 +298,8 @@ export class DualDeckMediaSync {
       await waitForCanPlay(this.videoEl, this.canPlayTimeoutMs);
     }
 
+    this.applyEffectivePlaybackRate();
+    this.applyPreservesPitch();
     return {
       audioSourceEl: this.getAudioElement(),
       videoEl: this.videoEl
@@ -348,8 +353,9 @@ export class DualDeckMediaSync {
     this.activeQuality = nextTier;
     this.videoEl.src = url;
     this.videoEl.currentTime = syncTime;
-    this.videoEl.playbackRate = this.audioEl.playbackRate;
     this.videoEl.load();
+    this.applyEffectivePlaybackRate();
+    this.applyPreservesPitch();
     this.resetHealthTracker();
     if (wasPlaying) {
       void Promise.resolve(this.videoEl.play?.()).catch(() => {});
@@ -358,6 +364,8 @@ export class DualDeckMediaSync {
 
   async play(): Promise<void> {
     this.hasPlayedCurrentTrack = true;
+    this.applyEffectivePlaybackRate();
+    this.applyPreservesPitch();
     if (this.mediaKind === 'audio') {
       await this.audioEl.play();
       return;
@@ -414,15 +422,26 @@ export class DualDeckMediaSync {
 
   private applyEffectivePlaybackRate(): void {
     const effective = clampRate(this.basePlaybackRate * this.tempBendMultiplier);
+    this.audioEl.defaultPlaybackRate = effective;
     this.audioEl.playbackRate = effective;
+    this.videoEl.defaultPlaybackRate = effective;
     this.videoEl.playbackRate = effective;
+  }
+
+  private applyPreservesPitch(): void {
+    setElementPreservesPitch(this.audioEl, this.keyLock);
+    setElementPreservesPitch(this.videoEl, this.keyLock);
+  }
+
+  getPlaybackRate(): number {
+    return clampRate(this.basePlaybackRate * this.tempBendMultiplier);
   }
 
   setPlaybackRate(rate: number, keyLock: boolean): void {
     this.basePlaybackRate = clampRate(rate);
+    this.keyLock = keyLock;
     this.applyEffectivePlaybackRate();
-    setElementPreservesPitch(this.audioEl, keyLock);
-    setElementPreservesPitch(this.videoEl, keyLock);
+    this.applyPreservesPitch();
   }
 
   setTemporaryBend(multiplier: number): void {
@@ -623,10 +642,15 @@ export class DualDeckMediaSync {
     this.pause();
     this.resetHealthTracker();
     this.activeQuality = null;
+    this.basePlaybackRate = 1;
+    this.tempBendMultiplier = 1;
+    this.keyLock = true;
     for (const el of [this.audioEl, this.videoEl]) {
       el.removeAttribute('src');
       el.load();
     }
+    this.applyEffectivePlaybackRate();
+    this.applyPreservesPitch();
   }
 
   isPaused(): boolean {

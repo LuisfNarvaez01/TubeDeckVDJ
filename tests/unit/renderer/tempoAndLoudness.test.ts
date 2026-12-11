@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { BpmAndWaveformEngine } from '../../../src/renderer/dj/BpmAndWaveformEngine';
 import {
+  computeOriginalBpmFromTap,
+  computeSmartSync,
   computeTransitionGainMatch,
   evaluateBpmSampleGate,
   formatTempoDeviation,
@@ -178,5 +180,50 @@ describe('tempoAndLoudness', () => {
       expect(g).toBe(1);
       expect(p).toBe(0);
     }
+  });
+
+  it('matches half/double BPM octaves on sync, converts tapped BPM when pitched, and folds <76 BPM half-tempo up cleanly', () => {
+    // 68.5 BPM track synced against 135 BPM master doubles to 137.0 -> -1.5% instead of pegging +50%
+    const upOctave = computeSmartSync(68.5, 135);
+    expect(upOctave).toEqual({
+      effectiveBaseBpm: 137,
+      rate: 0.9854,
+      pitchPercent: -1.5,
+      octaveAdjusted: true
+    });
+
+    // 140 BPM track synced against 72 BPM halves to 70.0 -> +2.9%
+    const downOctave = computeSmartSync(140, 72);
+    expect(downOctave).toEqual({
+      effectiveBaseBpm: 70,
+      rate: 1.0286,
+      pitchPercent: 2.9,
+      octaveAdjusted: true
+    });
+
+    // Normal close BPM stays unadjusted
+    const direct = computeSmartSync(124, 128);
+    expect(direct.octaveAdjusted).toBe(false);
+    expect(direct.pitchPercent).toBe(3.2);
+
+    // Tapping at +10% pitch while hearing 110 BPM saves 100.0 original BPM
+    expect(computeOriginalBpmFromTap(110, 10)).toBe(100);
+
+    // Sub-76 BPM energy with strong half-lag groove (e.g. 68.5 / 137 rock) folds up cleanly
+    const engine = new BpmAndWaveformEngine();
+    const rock136: number[] = [];
+    for (let i = 0; i < 240; i += 1) {
+      const t = i * 0.04;
+      const period = 60 / 136;
+      const idx = Math.round(t / period);
+      const posInBeat = (t % period) / period;
+      const isQuarter = idx % 2 === 0;
+      const attack = posInBeat < 0.1 ? (isQuarter ? 0.95 : 0.72) : 0.08;
+      rock136.push(attack);
+    }
+    const est = engine.estimateBpmFromEnergyHistory(rock136, 0.04);
+    expect(est).not.toBeNull();
+    expect(est!.bpm).toBeGreaterThanOrEqual(130);
+    expect(est!.bpm).toBeLessThanOrEqual(142);
   });
 });

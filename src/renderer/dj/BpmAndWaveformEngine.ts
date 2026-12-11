@@ -108,13 +108,24 @@ export class BpmAndWaveformEngine {
 
     if (bestLag <= 0 || bestNorm <= 0) return null;
 
-    // Disambiguate double-tempo (e.g. 160-180 BPM) when the true musical sub-harmonic (80-90 BPM) is strong.
+    // Fold half-tempo readings (< 76 BPM from half-note kick-only grooves) up to the double groove (<= 155 BPM)
+    // and fold double-tempo readings (> 148 BPM) down when the sub-harmonic pulse is strong.
     let chosenLag = bestLag;
     let chosenNorm = bestNorm;
-    if (60 / (bestLag * sampleIntervalSec) > 142 && 2 * bestLag <= maxLag) {
+    const rawBpm = 60 / (bestLag * sampleIntervalSec);
+    if (rawBpm < 76) {
+      const halfLag = Math.round(bestLag / 2);
+      if (halfLag >= minLag && halfLag <= maxLag && 60 / (halfLag * sampleIntervalSec) <= 155) {
+        const halfNorm = normByLag.get(halfLag) ?? normCorrAtLag(halfLag);
+        if (halfNorm >= bestNorm * 0.62) {
+          chosenLag = halfLag;
+          chosenNorm = halfNorm;
+        }
+      }
+    } else if (rawBpm > 148 && 2 * bestLag <= maxLag) {
       const doubleLag = 2 * bestLag;
       const doubleNorm = normByLag.get(doubleLag) ?? normCorrAtLag(doubleLag);
-      if (doubleNorm >= bestNorm * 0.72) {
+      if (doubleNorm >= bestNorm * 0.78) {
         chosenLag = doubleLag;
         chosenNorm = doubleNorm;
       }
@@ -155,6 +166,16 @@ export class BpmAndWaveformEngine {
 
   resetTap(): void {
     this.tapTimestampsMs = [];
+  }
+
+  getTapCount(nowMs = performance.now()): number {
+    if (
+      this.tapTimestampsMs.length > 0 &&
+      nowMs - this.tapTimestampsMs[this.tapTimestampsMs.length - 1] > 2500
+    ) {
+      return 0;
+    }
+    return this.tapTimestampsMs.length;
   }
 
   adjustHalfDouble(bpm: number, factor: 0.5 | 2): number {

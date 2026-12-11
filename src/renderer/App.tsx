@@ -86,9 +86,10 @@ import { PhaseMeter } from './components/ui/PhaseMeter';
 import { RundownColumn } from './components/RundownColumn';
 import { RecordButton } from './components/RecordButton';
 import { MessagesCenter } from './components/MessagesCenter';
+import { NotificationsCenter } from './components/NotificationsCenter';
 import { AccountWarning } from './components/AccountGate';
-import { useYouTubeAccess, YouTubeBlockedBanner } from './components/YouTubeAccess';
-import { NetworkBanner, useNetworkStatus } from './components/NetworkStatus';
+import { useYouTubeAccess } from './components/YouTubeAccess';
+import { useNetworkStatus } from './components/NetworkStatus';
 import { mergeOverlayConfig, OVERLAY_SETTING_KEY, persistOverlayConfig } from './video/overlayPersistence';
 import { bindOverlaySettings } from './video/bindOverlaySettings';
 import { MixRecorder, type MixRecordingKind } from './audio/MixRecorder';
@@ -96,6 +97,8 @@ import { HotkeyManager, type HotkeyAction } from './controllers/HotkeyManager';
 import { MidiLearnEngine, type MidiLearnMode } from './controllers/MidiLearnEngine';
 import { BpmAndWaveformEngine } from './dj/BpmAndWaveformEngine';
 import {
+  computeOriginalBpmFromTap,
+  computeSmartSync,
   computeTransitionGainMatch,
   evaluateBpmSampleGate,
   formatTempoDeviation,
@@ -129,7 +132,8 @@ import {
   type SilenceTrimState
 } from './dj/pulso/silenceTrim';
 import { evaluatePulsoTransitionCurve, hasPulsoManualMixerEdit, capturePulsoDeckSnapshot, restorePulsoDeckSnapshot, releasePulsoDspOwnership, type PulsoDeckSnapshot } from './dj/pulso/transitionCurves';
-import { GENRE_SEARCH_QUERIES } from './dj/pulso/schedulePlanner';
+import { passesQuality } from './dj/automix/qualityFilter';
+import { pickGenreSearchQuery } from './dj/pulso/schedulePlanner';
 import { bpmConfidenceForEstimate, planPulsoTransition, type PulsoTransitionStrategy } from './dj/pulso/transitionPlanner';
 import { useDeckStore } from './store/useDeckStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -563,6 +567,7 @@ export function App(): ReactElement {
     A: { lastTrackTimeSec: -1, lastWallMs: 0 },
     B: { lastTrackTimeSec: -1, lastWallMs: 0 }
   });
+  const bpmManualRef = useRef<Record<DeckId, boolean>>({ A: false, B: false });
   const tempoReturnRef = useRef<
     Record<DeckId, { startPitch: number; startMs: number; durationMs: number } | null>
   >({ A: null, B: null });
@@ -1252,6 +1257,7 @@ export function App(): ReactElement {
       liveRgbRef.current[deck] = [];
       autoGainEmaRef.current[deck] = 0.56;
       bpmGateRef.current[deck] = { lastTrackTimeSec: -1, lastWallMs: 0 };
+      bpmManualRef.current[deck] = false;
       tempoReturnRef.current[deck] = null;
       gainReturnRef.current[deck] = null;
       deckLoudnessRef.current[deck] = { ema: null, samples: 0 };
@@ -1757,7 +1763,7 @@ export function App(): ReactElement {
                   hist.length = 0;
                   timeHist.length = 0;
                 }
-                hist.push(bands.low);
+                hist.push(bands.low * 0.65 + bands.mid * 0.35);
                 timeHist.push(trackTimeSec);
                 bpmGateRef.current[id] = { lastTrackTimeSec: trackTimeSec, lastWallMs: now };
               }
@@ -1798,6 +1804,7 @@ export function App(): ReactElement {
               if (hist.length > 250) hist.shift();
               if (timeHist.length > 250) timeHist.shift();
               const shouldReestimateBpm =
+                !bpmManualRef.current[id] &&
                 gate.accept &&
                 hist.length >= 150 &&
                 ((hist.length === 150 && useDeckStore.getState().decks[id].bpmConfidence == null) ||
@@ -2294,11 +2301,11 @@ export function App(): ReactElement {
                   },
                   searchGenreTracks: async (genre, excludeIds) => {
                     if (genre === 'otros') return [];
-                    const query = GENRE_SEARCH_QUERIES[genre] ?? `${genre} exitos oficial`;
+                    const query = pickGenreSearchQuery(genre);
                     const res = await window.tubedeckAPI?.searchYouTube?.(query);
                     if (!res?.success) return [];
                     const excluded = new Set(excludeIds);
-                    return res.data.items.filter((t) => !excluded.has(t.videoId));
+                    return res.data.items.filter((t) => !excluded.has(t.videoId) && passesQuality(t));
                   }
                 }
               )
@@ -2467,6 +2474,8 @@ export function App(): ReactElement {
     if (outgoing && outgoing.source !== 'local') reportImplicitFeedback(outgoing, audibleSec);
     loadSeqRef.current[deck] += 1; // cancels any load still in flight on this deck
     decksSyncRef.current?.[deck].unload();
+    bpmGateRef.current[deck] = { lastTrackTimeSec: -1, lastWallMs: 0 };
+    bpmManualRef.current[deck] = false;
     tempoReturnRef.current[deck] = null;
     gainReturnRef.current[deck] = null;
     deckLoudnessRef.current[deck] = { ema: null, samples: 0 };
@@ -2674,11 +2683,22 @@ export function App(): ReactElement {
         crossfadeAnimRef.current.autoTempoOverridden = true;
       }
       const targetBpm = otherSt.bpm * (1 + otherSt.pitchPercent / 100);
-      const rate = bpmEnginesRef.current[deck].computeSyncPlaybackRate(selfSt.bpm, targetBpm);
-      const pitchPercent = Number(((rate - 1) * 100).toFixed(1));
+      const syncPlan = computeSmartSync(selfSt.bpm, targetBpm);
       const { cueCtrls, decks } = await ensureAudioInitialized();
-      cueCtrls[deck].setPitchPercent(pitchPercent, selfSt.keyLock);
-      setDeckPatch(deck, { pitchPercent, keyLock: selfSt.keyLock, synced: true });
+      if (syncPlan.octaveAdjusted) {
+        bpmManualRef.current[deck] = true;
+        cueCtrls[deck].setTrackGrid(syncPlan.effectiveBaseBpm, selfSt.beatAnchorSec, decks[deck].getDuration() || selfSt.durationSec);
+        if (selfSt.track?.videoId) {
+          void window.tubedeckAPI?.upsertTrackMeta({ videoId: selfSt.track.videoId, bpm: syncPlan.effectiveBaseBpm });
+        }
+      }
+      cueCtrls[deck].setPitchPercent(syncPlan.pitchPercent, selfSt.keyLock);
+      setDeckPatch(deck, {
+        ...(syncPlan.octaveAdjusted ? { bpm: syncPlan.effectiveBaseBpm, bpmConfidence: 1 } : {}),
+        pitchPercent: syncPlan.pitchPercent,
+        keyLock: selfSt.keyLock,
+        synced: true
+      });
 
       // Phase: land this deck's beats on the other deck's beats (both grids known, both playing).
       if (
@@ -2690,11 +2710,12 @@ export function App(): ReactElement {
         const tSelf = decks[deck].getCurrentTime();
         const offset = phaseOffsetBeats(
           beatPhase(decks[other].getCurrentTime(), otherSt.bpm, otherSt.beatAnchorSec),
-          beatPhase(tSelf, selfSt.bpm, selfSt.beatAnchorSec)
+          beatPhase(tSelf, syncPlan.effectiveBaseBpm, selfSt.beatAnchorSec)
         );
         if (Math.abs(offset) > 0.03) {
-          const target = Math.max(0, tSelf + phaseCorrectionSec(offset, selfSt.bpm));
+          const target = Math.max(0, tSelf + phaseCorrectionSec(offset, syncPlan.effectiveBaseBpm));
           await decks[deck].seek(target);
+          cueCtrls[deck].setPitchPercent(syncPlan.pitchPercent, selfSt.keyLock);
           setDeckPatch(deck, { currentTimeSec: target });
         }
       }
@@ -3669,19 +3690,72 @@ export function App(): ReactElement {
         onTapBpm={(d) => {
           const tapped = bpmEnginesRef.current[d].recordTap(performance.now());
           if (tapped) {
-            setDeckPatch(d, { bpm: tapped, bpmConfidence: 1 });
             const st = useDeckStore.getState().decks[d];
-            cueCtrlsRef.current?.[d].setTrackGrid(tapped, st.beatAnchorSec, st.durationSec);
+            const originalBpm = computeOriginalBpmFromTap(tapped, st.pitchPercent);
+            bpmManualRef.current[d] = true;
+            setDeckPatch(d, { bpm: originalBpm, bpmConfidence: 1 });
+            cueCtrlsRef.current?.[d].setTrackGrid(originalBpm, st.beatAnchorSec, st.durationSec);
             const vid = st.track?.videoId;
-            if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm: tapped });
+            if (vid) void window.tubedeckAPI?.upsertTrackMeta({ videoId: vid, bpm: originalBpm });
           }
         }}
         onAdjustBpmHalfDouble={(d, factor) => {
           const st = useDeckStore.getState().decks[d];
           if (!st.bpm) return;
           const nextBpm = bpmEnginesRef.current[d].adjustHalfDouble(st.bpm, factor);
-          setDeckPatch(d, { bpm: nextBpm, bpmConfidence: 1 });
-          cueCtrlsRef.current?.[d].setTrackGrid(nextBpm, st.beatAnchorSec, st.durationSec);
+          bpmManualRef.current[d] = true;
+          const other: DeckId = d === 'A' ? 'B' : 'A';
+          const otherSt = useDeckStore.getState().decks[other];
+          if (st.synced && otherSt.bpm) {
+            const targetBpm = otherSt.bpm * (1 + otherSt.pitchPercent / 100);
+            const syncPlan = computeSmartSync(nextBpm, targetBpm);
+            cueCtrlsRef.current?.[d].setPitchPercent(syncPlan.pitchPercent, st.keyLock);
+            cueCtrlsRef.current?.[d].setTrackGrid(syncPlan.effectiveBaseBpm, st.beatAnchorSec, st.durationSec);
+            setDeckPatch(d, { bpm: syncPlan.effectiveBaseBpm, bpmConfidence: 1, pitchPercent: syncPlan.pitchPercent });
+            if (st.track?.videoId) {
+              void window.tubedeckAPI?.upsertTrackMeta({ videoId: st.track.videoId, bpm: syncPlan.effectiveBaseBpm });
+            }
+          } else {
+            setDeckPatch(d, { bpm: nextBpm, bpmConfidence: 1 });
+            cueCtrlsRef.current?.[d].setTrackGrid(nextBpm, st.beatAnchorSec, st.durationSec);
+            if (st.track?.videoId) {
+              void window.tubedeckAPI?.upsertTrackMeta({ videoId: st.track.videoId, bpm: nextBpm });
+            }
+          }
+        }}
+        onSetManualBpm={(d, rawBpm) => {
+          const clean = Number(Math.min(240, Math.max(40, rawBpm)).toFixed(1));
+          if (!Number.isFinite(clean)) return;
+          const st = useDeckStore.getState().decks[d];
+          bpmManualRef.current[d] = true;
+          const other: DeckId = d === 'A' ? 'B' : 'A';
+          const otherSt = useDeckStore.getState().decks[other];
+          if (st.synced && otherSt.bpm) {
+            const targetBpm = otherSt.bpm * (1 + otherSt.pitchPercent / 100);
+            const syncPlan = computeSmartSync(clean, targetBpm);
+            cueCtrlsRef.current?.[d].setPitchPercent(syncPlan.pitchPercent, st.keyLock);
+            cueCtrlsRef.current?.[d].setTrackGrid(syncPlan.effectiveBaseBpm, st.beatAnchorSec, st.durationSec);
+            setDeckPatch(d, { bpm: syncPlan.effectiveBaseBpm, bpmConfidence: 1, pitchPercent: syncPlan.pitchPercent });
+            if (st.track?.videoId) {
+              void window.tubedeckAPI?.upsertTrackMeta({ videoId: st.track.videoId, bpm: syncPlan.effectiveBaseBpm });
+            }
+          } else {
+            setDeckPatch(d, { bpm: clean, bpmConfidence: 1 });
+            cueCtrlsRef.current?.[d].setTrackGrid(clean, st.beatAnchorSec, st.durationSec);
+            if (st.track?.videoId) {
+              void window.tubedeckAPI?.upsertTrackMeta({ videoId: st.track.videoId, bpm: clean });
+            }
+          }
+        }}
+        onReanalyzeBpm={(d) => {
+          bpmManualRef.current[d] = false;
+          energySamplesRef.current[d] = [];
+          energySampleTimesRef.current[d] = [];
+          onsetRef.current[d] = [];
+          bpmGateRef.current[d] = { lastTrackTimeSec: -1, lastWallMs: 0 };
+          bpmEnginesRef.current[d].resetTap();
+          cueCtrlsRef.current?.[d].setTrackGrid(null, null);
+          setDeckPatch(d, { bpm: null, bpmConfidence: null, beatAnchorSec: null, synced: false });
         }}
         onSync={handleSync}
         onNormalizeTempo={handleNormalizeTempo}
@@ -4051,26 +4125,39 @@ export function App(): ReactElement {
               <X className="h-3 w-3" />
             </button>
           ) : null}
-
-          {settings.qualityNotice ? (
-            <div className="flex items-center gap-1 rounded border border-white/[0.12] bg-raised px-2 py-0.5 text-[10px] text-deck-b">
-              <AlertTriangle className="h-3 w-3 shrink-0" />
-              <span className="max-w-44 truncate">{settings.qualityNotice}</span>
-              <button
-                type="button"
-                aria-label="Cerrar aviso de calidad"
-                onClick={() => settings.setQualityNotice(null)}
-                className="text-muted hover:text-ink cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ) : null}
         </div>
 
-        {/* Right: Live Badges + KEYS Overlay Toggle + Drawers */}
+        {/* Right: Live Badges + Notifications + Messages + Drawers */}
         <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
           <AccountWarning />
+          <NotificationsCenter
+            networkStatus={network.status}
+            onRecheckNetwork={network.recheck}
+            slowNetwork={settings.slowNetworkDetected}
+            avoidSlowYouTube={settings.avoidSlowYouTube}
+            onToggleAvoidSlowYouTube={(enabled) => {
+              settings.setAvoidSlowYouTube(enabled);
+              if (enabled) {
+                settings.addSyncDegradation({
+                  videoId: 'automix',
+                  title: 'Automix',
+                  reason: 'local-recommended',
+                  detail: 'Automix cambiado a música local por red lenta'
+                });
+              } else {
+                settings.setSlowNetworkDetected(false);
+              }
+            }}
+            onDismissSlowNetwork={() => settings.setSlowNetworkDetected(false)}
+            ytStatus={ytAccess.status}
+            ytBusy={ytAccess.busy}
+            onConnectYouTube={() => void ytAccess.connect()}
+            onRecheckYouTube={() => void ytAccess.recheck()}
+            qualityNotice={settings.qualityNotice}
+            onDismissQualityNotice={() => settings.setQualityNotice(null)}
+            degradationLog={settings.syncDegradationLog}
+            onClearDegradationLog={() => settings.clearSyncDegradationLog()}
+          />
           <MessagesCenter />
           {remoteLock ? (
             <span
@@ -4215,32 +4302,6 @@ export function App(): ReactElement {
           )}
         </div>
       ) : null}
-      <NetworkBanner
-        status={network.status}
-        onRecheck={network.recheck}
-        slowNetwork={settings.slowNetworkDetected}
-        avoidSlowYouTube={settings.avoidSlowYouTube}
-        onToggleAvoidSlowYouTube={(enabled) => {
-          settings.setAvoidSlowYouTube(enabled);
-          if (enabled) {
-            settings.addSyncDegradation({
-              videoId: 'automix',
-              title: 'Automix',
-              reason: 'local-recommended',
-              detail: 'Automix cambiado a música local por red lenta'
-            });
-          } else {
-            settings.setSlowNetworkDetected(false);
-          }
-        }}
-      />
-
-      <YouTubeBlockedBanner
-        status={ytAccess.status}
-        busy={ytAccess.busy}
-        onConnect={() => void ytAccess.connect()}
-        onRecheck={() => void ytAccess.recheck()}
-      />
 
       {/* Cabin (decks, video, FX, mixer). Stage stays mounted offscreen in Simple mode so masterCanvasRef never unmounts. */}
       <div

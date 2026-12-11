@@ -9,6 +9,7 @@
  * the local feedback store (likes, dislikes, skips, completions, blocked
  * channels, reference songs) plays the role of the personal profile.
  */
+import { isIndividualSong } from '../../shared/songQuality';
 import type { HistoryTasteProfile, YouTubeTrack } from '../../shared/types';
 import { tokenizeTasteText } from './HistoryAndCratesService';
 import { nameKey, splitArtistKeys, type TasteSnapshot } from './TasteFeedbackService';
@@ -45,28 +46,21 @@ export interface RecommendationRequest {
   limit?: number;
 }
 
-const MIN_DURATION_SEC = 90;
-const MAX_DURATION_SEC = 600;
 const MAX_PER_ARTIST = 2;
 const RADIO_CACHE_TTL_MS = 20 * 60 * 1000;
 
-/** Titles that are almost never a song a DJ wants: reactions, tutorials, vlogs… */
-const JUNK_TITLE =
-  /\b(reacci[oó]n|reaccionando|reaction|reacting|tutorial|c[oó]mo (tocar|bailar|hacer|cantar)|how to|vlog|unboxing|review|rese[ñn]a|#shorts|shorts|trailer|podcast|entrevista|interview|gameplay|parodia|parody|8d audio|sped ?up|slowed|nightcore|1 hora|1 hour|10 hours|karaoke version cover|lesson|clase de)\b/i;
 const LIVE_TITLE = /\b(en vivo|live|concierto|concert|session en vivo)\b/i;
 const COVER_TITLE = /\b(cover|versi[oó]n (ac[uú]stica|piano)|acoustic cover)\b/i;
 const KARAOKE_TITLE = /\b(karaoke|instrumental|pista)\b/i;
 
 /**
- * The radio's hard filters, shared with guest song requests (Lantify): a real song of
- * 90–600 s, not live, not a reaction / tutorial / short / long mix, not disliked and not
+ * The radio's hard filters, shared with guest song requests (Lantify): a real individual song of
+ * 90–540 s, not live, not a reaction / tutorial / short / mix / compilation, not disliked and not
  * from a blocked channel or artist.
  */
 export function passesSongFilter(t: YouTubeTrack, snapshot: Pick<TasteSnapshot, 'dislikedVideoIds' | 'blockedNames'>): boolean {
   if (snapshot.dislikedVideoIds.has(t.videoId)) return false;
-  if (t.isLive) return false;
-  if (t.durationSec < MIN_DURATION_SEC || t.durationSec > MAX_DURATION_SEC) return false;
-  if (JUNK_TITLE.test(t.title)) return false;
+  if (!isIndividualSong(t)) return false;
   const artistKeys = splitArtistKeys(t.channel, t.artists);
   if (artistKeys.some((k) => snapshot.blockedNames.has(k)) || snapshot.blockedNames.has(nameKey(t.channel))) {
     return false;

@@ -52,23 +52,132 @@ export const GENRE_LABELS: Record<Genre, string> = {
   otros: 'Mix'
 };
 
-export const GENRE_SEARCH_QUERIES: Record<Exclude<Genre, 'otros'>, string> = {
-  reggaeton: 'reggaeton exitos oficial',
-  'pop-latino': 'pop latino exitos oficial',
-  salsa: 'salsa clasica y romantica exitos oficial',
-  merengue: 'merengue clasico bailable exitos oficial',
-  bachata: 'bachata exitos oficial',
-  vallenato: 'vallenato clasico exitos oficial',
-  popular: 'musica popular colombiana exitos oficial',
-  balada: 'baladas romanticas en espanol exitos oficial',
-  'rock-es': 'rock en espanol clasicos oficial',
-  'pop-anglo': 'pop hits english official video',
-  electronica: 'electronic dance hits club mix official',
-  'regional-mx': 'regional mexicano exitos oficial',
-  champeta: 'champeta urbana exitos oficial',
-  'rap-hiphop': 'rap en espanol hip hop oficial',
-  cumbia: 'cumbia bailable exitos oficial'
+export const GENRE_ARTIST_QUERIES: Record<Exclude<Genre, 'otros'>, readonly string[]> = {
+  reggaeton: [
+    'Karol G video oficial',
+    'Bad Bunny video oficial',
+    'Feid video oficial',
+    'Daddy Yankee video oficial',
+    'J Balvin video oficial',
+    'Maluma video oficial'
+  ],
+  'pop-latino': [
+    'Shakira video oficial',
+    'Sebastian Yatra video oficial',
+    'Camilo video oficial',
+    'Juanes video oficial',
+    'Morat video oficial'
+  ],
+  salsa: [
+    'Marc Anthony video oficial',
+    'Grupo Niche video oficial',
+    'Joe Arroyo salsa',
+    'Frankie Ruiz salsa',
+    'Willie Colon salsa',
+    'Gilberto Santa Rosa video oficial'
+  ],
+  merengue: [
+    'Elvis Crespo video oficial',
+    'Olga Tanon merengue',
+    'Eddy Herrera merengue',
+    'Sergio Vargas merengue',
+    'Wilfrido Vargas merengue'
+  ],
+  bachata: [
+    'Romeo Santos video oficial',
+    'Aventura bachata oficial',
+    'Prince Royce video oficial',
+    'Juan Luis Guerra bachata',
+    'Zacarias Ferreira bachata'
+  ],
+  vallenato: [
+    'Diomedes Diaz vallenato',
+    'Carlos Vives video oficial',
+    'Silvestre Dangond video oficial',
+    'Binomio de Oro vallenato',
+    'Jorge Celedon video oficial'
+  ],
+  popular: [
+    'Yeison Jimenez video oficial',
+    'Jessi Uribe video oficial',
+    'Paola Jara video oficial',
+    'Dario Gomez musica popular',
+    'Pipe Bueno video oficial',
+    'Luis Alfonso video oficial'
+  ],
+  balada: [
+    'Luis Miguel video oficial',
+    'Sin Bandera video oficial',
+    'Camila video oficial',
+    'Reik video oficial',
+    'Ricardo Arjona video oficial'
+  ],
+  'rock-es': [
+    'Soda Stereo oficial',
+    'Enanitos Verdes rock',
+    'Heroes del Silencio oficial',
+    'Mana video oficial',
+    'Aterciopelados oficial'
+  ],
+  'pop-anglo': [
+    'Dua Lipa official video',
+    'The Weeknd official video',
+    'Bruno Mars official video',
+    'Coldplay official video',
+    'Rihanna official video',
+    'Ed Sheeran official video'
+  ],
+  electronica: [
+    'Calvin Harris official video',
+    'David Guetta official video',
+    'Avicii official video',
+    'Tiesto official video',
+    'Martin Garrix official video'
+  ],
+  'regional-mx': [
+    'Christian Nodal video oficial',
+    'Peso Pluma video oficial',
+    'Grupo Frontera video oficial',
+    'Carin Leon video oficial',
+    'Banda MS video oficial'
+  ],
+  champeta: [
+    'Mr Black champeta video oficial',
+    'Kevin Florez champeta',
+    'Twister El Rey champeta',
+    'Bazurto All Stars champeta',
+    'Papo Man champeta'
+  ],
+  'rap-hiphop': [
+    'Nanpa Basico video oficial',
+    'Canserbero oficial',
+    'Alcolirykoz oficial',
+    'Residente video oficial',
+    'Nach rap oficial'
+  ],
+  cumbia: [
+    'Los Angeles Azules video oficial',
+    'Sonora Dinamita cumbia',
+    'Pastor Lopez cumbia',
+    'Rodolfo Aicardi cumbia',
+    'Los Hispanos cumbia'
+  ]
 };
+
+export const GENRE_SEARCH_QUERIES: Record<Exclude<Genre, 'otros'>, string> = Object.fromEntries(
+  Object.entries(GENRE_ARTIST_QUERIES).map(([genre, queries]) => [genre, queries[0]])
+) as Record<Exclude<Genre, 'otros'>, string>;
+
+/** Rotates through real iconic artists per genre so Pulso finds standalone tracks instead of mixes/compilations. */
+export function pickGenreSearchQuery(
+  genre: Exclude<Genre, 'otros'>,
+  random: () => number = Math.random
+): string {
+  const list = GENRE_ARTIST_QUERIES[genre];
+  if (!list || list.length === 0) return `${genre} video oficial`;
+  const idx = Math.floor(Math.min(0.9999, Math.max(0, random())) * list.length);
+  return list[idx];
+}
 
 const VALID_GENRE_SET = new Set<Genre>(SELECTABLE_PULSO_GENRES);
 const VALID_PROFILE_SET = new Set<EnergyProfile>(

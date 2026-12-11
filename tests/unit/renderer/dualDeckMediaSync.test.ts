@@ -10,12 +10,15 @@ function createFakeMediaElement(tag: 'audio' | 'video'): HTMLMediaElement {
     muted: false,
     currentTime: 0,
     playbackRate: 1,
+    defaultPlaybackRate: 1,
     preservesPitch: true,
     readyState: 4,
     paused: true,
     seeking: false,
     ended: false,
     load: vi.fn(() => {
+      // Simulate Chromium resetting live playbackRate back to 1 on load()
+      el.playbackRate = 1;
       const set = listeners.get('canplay');
       if (set) {
         for (const fn of set) fn(new Event('canplay'));
@@ -270,6 +273,42 @@ describe('DualDeckMediaSync', () => {
     expect(audioEl2.src).toBe(originalAudioSrc);
     expect(audioEl2.paused).toBe(false);
     expect(onSyncDegraded).toHaveBeenCalledWith('hide-video', expect.any(String));
+  });
+
+  it('preserves playbackRate, defaultPlaybackRate and keyLock across load(), hotSwapVideoQuality() and play()', async () => {
+    const audioEl = createFakeMediaElement('audio') as HTMLAudioElement;
+    const videoEl = createFakeMediaElement('video') as HTMLVideoElement;
+    const sync = new DualDeckMediaSync('A', { audioEl, videoEl });
+
+    sync.setPlaybackRate(1.12, false);
+    await sync.load({
+      mode: 'dash-split',
+      videoUrl: 'http://127.0.0.1:9999/stream/abc12345678/video?token=t&quality=720p',
+      audioUrl: 'http://127.0.0.1:9999/stream/abc12345678/audio?token=t',
+      videoQualityUrls: {
+        '720p': 'http://127.0.0.1:9999/stream/abc12345678/video?token=t&quality=720p',
+        '360p': 'http://127.0.0.1:9999/stream/abc12345678/video?token=t&quality=360p'
+      }
+    });
+
+    expect(audioEl.playbackRate).toBe(1.12);
+    expect(audioEl.defaultPlaybackRate).toBe(1.12);
+    expect(videoEl.playbackRate).toBe(1.12);
+    expect(videoEl.defaultPlaybackRate).toBe(1.12);
+    expect((audioEl as unknown as { preservesPitch: boolean }).preservesPitch).toBe(false);
+
+    // Hot swapping video quality calls videoEl.load(), must still keep 1.12
+    sync.setPreferredQuality('360p');
+    expect(videoEl.playbackRate).toBe(1.12);
+    expect(videoEl.defaultPlaybackRate).toBe(1.12);
+    expect((videoEl as unknown as { preservesPitch: boolean }).preservesPitch).toBe(false);
+
+    // Even if browser tampered with playbackRate before play(), play() enforces effective rate
+    audioEl.playbackRate = 1;
+    videoEl.playbackRate = 1;
+    await sync.play();
+    expect(audioEl.playbackRate).toBe(1.12);
+    expect(videoEl.playbackRate).toBe(1.12);
   });
 });
 

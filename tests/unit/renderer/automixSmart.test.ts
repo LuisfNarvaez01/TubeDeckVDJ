@@ -58,6 +58,43 @@ describe('quality filter', () => {
     expect(passesQuality(yt(7, 'Cover raro', 'Fulano', { viewsText: '345 mil vistas' }))).toBe(false);
     expect(isOfficial(yt(8, 'Cover raro', 'Fulano'))).toBe(false);
   });
+  it('rejects 1-hour videos, mixes, compilations and playlist channels even with high views, while keeping individual tracks', () => {
+    expect(
+      passesQuality(
+        yt(9, 'TOP HITS COVER 2026 🔥 VIRAL POP VIBES 💙 BEST ENGLISH MUSIC COLLECTION', 'Cynthia Pop Acoustic and Pop Mood 2026', {
+          viewsText: '5 M de vistas',
+          official: true
+        })
+      )
+    ).toBe(false);
+    expect(
+      passesQuality(
+        yt(10, 'Trending Best Pop Songs of 2026 ✨ || Top Hits in English 🎶 || Most Listened Pop Songs ever', 'Elena Playlist', {
+          viewsText: '3 M de vistas',
+          official: true
+        })
+      )
+    ).toBe(false);
+    expect(
+      passesQuality(
+        yt(11, 'Mega Mix Reggaeton 1 Hora Sin Parar', 'DJ Fiesta', {
+          durationSec: 3600,
+          viewsText: '12 M de vistas',
+          official: true
+        })
+      )
+    ).toBe(false);
+    expect(
+      passesQuality(yt(12, 'Salsa Enganchados Live Set', 'Salsa Club', { durationSec: 1500, viewsText: '2M views' }))
+    ).toBe(false);
+    expect(passesQuality(yt(13, 'Stream en vivo', 'Artista', { isLive: true, official: true }))).toBe(false);
+    expect(passesQuality(yt(14, 'Tema sin duracion', 'Artista - Topic', { durationSec: 0, official: true }))).toBe(false);
+
+    // Individual tracks including legitimate Remix, "24 Horas", and long salsa tracks pass cleanly
+    expect(passesQuality(yt(15, 'Karol G - Tusa (Remix) (Official Video)', 'KarolGVEVO', { durationSec: 210 }))).toBe(true);
+    expect(passesQuality(yt(16, 'Ozuna - 24 Horas (Video Oficial)', 'Ozuna', { durationSec: 215, official: true }))).toBe(true);
+    expect(passesQuality(yt(17, 'Rubén Blades - Pedro Navaja', 'Rubén Blades - Topic', { durationSec: 441 }))).toBe(true);
+  });
 });
 
 describe('genres', () => {

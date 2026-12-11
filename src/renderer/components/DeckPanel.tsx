@@ -77,6 +77,8 @@ interface DeckPanelProps {
   onToggleSlip?: (deck: DeckId) => void;
   onTapBpm: (deck: DeckId) => void;
   onAdjustBpmHalfDouble: (deck: DeckId, factor: 0.5 | 2) => void;
+  onSetManualBpm?: (deck: DeckId, bpm: number) => void;
+  onReanalyzeBpm?: (deck: DeckId) => void;
   onSync: (deck: DeckId) => void;
   onNormalizeTempo?: (deck: DeckId) => void;
   onCueDown?: (deck: DeckId) => void;
@@ -150,6 +152,8 @@ export function DeckPanel({
   onToggleSlip,
   onTapBpm,
   onAdjustBpmHalfDouble,
+  onSetManualBpm,
+  onReanalyzeBpm,
   onSync,
   onNormalizeTempo,
   onCueDown,
@@ -177,6 +181,7 @@ export function DeckPanel({
   const showIdentity = layout !== 'controls';
   const showPerformance = layout !== 'strip';
   const deck = useDeckStore((s) => s.decks[deckId]);
+  const otherDeckBpm = useDeckStore((s) => s.decks[deckId === 'A' ? 'B' : 'A'].bpm);
   const setDeckPatch = useDeckStore((s) => s.setDeckPatch);
   const karaokePitch = useKaraokeAudioStore((s) => s.pitch[deckId]);
   const karaokeVocal = useKaraokeAudioStore((s) => s.vocal[deckId]);
@@ -186,6 +191,10 @@ export function DeckPanel({
   const [draftTitle, setDraftTitle] = useState('');
   const [renamingCueSlot, setRenamingCueSlot] = useState<number | null>(null);
   const [cueLabelDraft, setCueLabelDraft] = useState('');
+  const [tapCount, setTapCount] = useState(0);
+  const [bpmEditorOpen, setBpmEditorOpen] = useState(false);
+  const [bpmDraft, setBpmDraft] = useState('');
+  const tapTimerRef = useRef<number | null>(null);
   const slipCueDownRef = useRef<number | null>(null);
   const slipCueClickGuardRef = useRef<number | null>(null);
 
@@ -195,7 +204,15 @@ export function DeckPanel({
     setEditingTitle(false);
     setRenamingCueSlot(null);
     setFeedbackGiven(null);
+    setBpmEditorOpen(false);
+    setTapCount(0);
   }, [deck.track?.videoId]);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
+    };
+  }, []);
 
   const accent = deckId === 'A' ? '#22E1F0' : '#FF4FA8';
   const remaining = Math.max(0, deck.durationSec - deck.currentTimeSec);
@@ -241,7 +258,9 @@ export function DeckPanel({
 
   return (
     <section
-      className={`px-press @container relative flex min-w-0 overflow-hidden rounded-xl border bg-surface transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      className={`px-press @container relative flex min-w-0 rounded-xl border bg-surface transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        bpmEditorOpen ? 'overflow-visible z-30' : 'overflow-hidden'
+      } ${
         isStrip ? 'flex-row items-center gap-3 py-2 pl-3 pr-2.5' : 'flex-col gap-2 p-2.5'
       } ${
         onAir && showIdentity
@@ -423,75 +442,198 @@ export function DeckPanel({
 
         <div className={`flex shrink-0 items-center gap-2 ${isStrip ? 'order-3' : ''}`}>
           <KeyBadge deckId={deckId} />
-          <div className="flex items-center gap-1 rounded-md border border-white/[0.06] bg-ground px-2 py-1 text-xs">
-            <span className="font-mono-tabular text-[14px] leading-none text-ink @2xl:text-[20px]">
-              {effectiveBpm ? effectiveBpm.toFixed(1) : '--.-'}
-            </span>
-            <span className="text-[10px] text-faint">BPM</span>
+          <div className="relative flex items-center gap-2 rounded-lg border border-white/[0.08] bg-ground px-2 py-1 text-xs">
             <button
               type="button"
-              onClick={() => onAdjustBpmHalfDouble(deckId, 0.5)}
-              className="hidden rounded px-1 text-[10px] text-muted hover:text-ink cursor-pointer @2xl:inline"
-              title="Mitad BPM"
+              onClick={() => {
+                setBpmDraft(deck.bpm ? deck.bpm.toFixed(1) : '');
+                setBpmEditorOpen((v) => !v);
+              }}
+              aria-label={`Editar BPM Deck ${deckId}`}
+              title={
+                tempoDeviation.originalBpmText
+                  ? `BPM actual: ${effectiveBpm?.toFixed(1) ?? '--.-'} · Original: ${tempoDeviation.originalBpmText} · Clic para editar o reanalizar`
+                  : 'Clic para fijar BPM manualmente o reanalizar'
+              }
+              className="flex min-w-[74px] flex-col items-start text-left hover:opacity-90 cursor-pointer"
             >
-              ÷2
-            </button>
-            <button
-              type="button"
-              onClick={() => onAdjustBpmHalfDouble(deckId, 2)}
-              className="hidden rounded px-1 text-[10px] text-muted hover:text-ink cursor-pointer @2xl:inline"
-              title="Doble BPM"
-            >
-              ×2
-            </button>
-            <button
-              type="button"
-              onClick={() => onTapBpm(deckId)}
-              className="rounded border border-white/[0.06] bg-raised px-1.5 py-0.5 text-[10px] font-semibold text-ink-soft hover:bg-raised-2 cursor-pointer"
-            >
-              TAP
-            </button>
-            <button
-              type="button"
-              aria-pressed={deck.synced}
-              onClick={() => onSync(deckId)}
-              title={deck.synced ? 'Desactivar SYNC y normalizar BPM' : 'Sincronizar BPM con el otro deck'}
-              className={`relative rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
-                deck.synced
-                  ? 'border-live/60 bg-live/20 text-live'
-                  : 'border-white/[0.08] bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
-              }`}
-            >
-              SYNC
-              {showHotkeys ? (
-                <span className="hardware-keycap pointer-events-none absolute -top-2.5 -right-1 rounded px-1 text-[10px]">
-                  {deckId === 'A' ? 'S' : '⇧S'}
+              <span className="flex items-baseline gap-1">
+                <span className="font-mono-tabular text-[16px] font-bold leading-none text-ink @2xl:text-[19px]">
+                  {effectiveBpm ? effectiveBpm.toFixed(1) : '--.-'}
                 </span>
-              ) : null}
+                <span className="text-[9px] font-semibold tracking-wide text-faint">BPM</span>
+              </span>
+              <span
+                className={`mt-0.5 truncate font-mono-tabular text-[10px] leading-none ${
+                  tempoDeviation.shifted ? 'font-semibold text-deck-b' : 'text-muted'
+                }`}
+              >
+                {tempoDeviation.shifted
+                  ? `${tempoDeviation.deltaPercentText}${tempoDeviation.deltaBpmText ? ` (${tempoDeviation.deltaBpmText})` : ''}`
+                  : tempoDeviation.originalBpmText
+                    ? `Orig ${deck.bpm!.toFixed(1)} · 0.0%`
+                    : deck.track
+                      ? 'Detectando…'
+                      : '0.0%'}
+              </span>
             </button>
-            {tempoDeviation.shifted ? (
-              <>
-                <span
-                  className="rounded bg-deck-b/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-ink"
-                  title={
-                    tempoDeviation.originalBpmText
-                      ? `Original: ${tempoDeviation.originalBpmText} · Desfase: ${tempoDeviation.deltaPercentText}${tempoDeviation.deltaBpmText ? ` (${tempoDeviation.deltaBpmText})` : ''}`
-                      : `Desfase del tempo: ${tempoDeviation.deltaPercentText}`
-                  }
-                >
-                  {tempoDeviation.deltaBpmText ?? tempoDeviation.deltaPercentText}
-                </span>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  aria-pressed={deck.synced}
+                  disabled={!deck.synced && (!deck.bpm || !otherDeckBpm)}
+                  onClick={() => onSync(deckId)}
+                  title={
+                    !deck.bpm
+                      ? 'Esperando BPM del deck para sincronizar'
+                      : !otherDeckBpm
+                        ? 'El otro deck aún no tiene BPM detectado'
+                        : deck.synced
+                          ? 'Desactivar SYNC y normalizar BPM'
+                          : 'Sincronizar BPM y fase con el otro deck'
+                  }
+                  className={`relative rounded border px-1.5 py-0.5 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+                    deck.synced
+                      ? 'border-live/60 bg-live/20 text-live'
+                      : 'border-white/[0.08] bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
+                  }`}
+                >
+                  SYNC
+                  {showHotkeys ? (
+                    <span className="hardware-keycap pointer-events-none absolute -top-2.5 -right-1 rounded px-1 text-[10px]">
+                      {deckId === 'A' ? 'S' : '⇧S'}
+                    </span>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
+                  disabled={!tempoDeviation.shifted && !deck.synced}
                   onClick={triggerNormalize}
                   aria-label={`Normalizar BPM Deck ${deckId}`}
-                  title="Normalizar al BPM original (0%)"
-                  className="inline-flex items-center gap-0.5 rounded border border-white/[0.1] bg-raised px-1.5 py-0.5 text-[10px] font-semibold text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
+                  title={
+                    tempoDeviation.originalBpmText
+                      ? `Volver al BPM original (${tempoDeviation.originalBpmText} · 0.0%)`
+                      : 'Normalizar tempo a 0.0%'
+                  }
+                  className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+                    tempoDeviation.shifted || deck.synced
+                      ? 'border-deck-a/50 bg-deck-a/15 text-ink hover:bg-deck-a/25'
+                      : 'border-white/[0.08] bg-raised text-muted'
+                  }`}
                 >
                   <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
                   Normalizar
                 </button>
-              </>
+              </div>
+              <div className="flex items-center justify-end gap-1">
+                <button
+                  type="button"
+                  disabled={!deck.bpm}
+                  onClick={() => onAdjustBpmHalfDouble(deckId, 0.5)}
+                  className="rounded border border-white/[0.06] bg-raised px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink-soft hover:bg-raised-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  title="Mitad BPM (÷2)"
+                >
+                  ÷2
+                </button>
+                <button
+                  type="button"
+                  disabled={!deck.bpm}
+                  onClick={() => onAdjustBpmHalfDouble(deckId, 2)}
+                  className="rounded border border-white/[0.06] bg-raised px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink-soft hover:bg-raised-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  title="Doble BPM (×2)"
+                >
+                  ×2
+                </button>
+                <button
+                  type="button"
+                  aria-label="TAP"
+                  onClick={() => {
+                    onTapBpm(deckId);
+                    setTapCount((c) => Math.min(8, c + 1));
+                    if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
+                    tapTimerRef.current = window.setTimeout(() => setTapCount(0), 2500);
+                  }}
+                  title="Marca el pulso 2 o más veces al ritmo para fijar el BPM"
+                  className={`rounded border px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold cursor-pointer ${
+                    tapCount > 0
+                      ? 'border-live/60 bg-live/20 text-live'
+                      : 'border-white/[0.08] bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
+                  }`}
+                >
+                  {tapCount > 0 ? `TAP·${tapCount}` : 'TAP'}
+                </button>
+              </div>
+            </div>
+
+            {bpmEditorOpen ? (
+              <div
+                role="dialog"
+                aria-label={`Editor BPM Deck ${deckId}`}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setBpmEditorOpen(false);
+                }}
+                className="absolute right-0 top-full z-40 mt-1.5 flex w-56 flex-col gap-2 rounded-lg border border-white/[0.12] bg-raised p-2.5 shadow-2xl"
+              >
+                <div className="flex items-center justify-between text-[11px] font-semibold text-ink">
+                  <span>Ajustar BPM original</span>
+                  <button
+                    type="button"
+                    aria-label="Cerrar editor BPM"
+                    onClick={() => setBpmEditorOpen(false)}
+                    className="text-muted hover:text-ink cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={40}
+                    max={240}
+                    step={0.1}
+                    aria-label={`Valor BPM Deck ${deckId}`}
+                    value={bpmDraft}
+                    onChange={(e) => setBpmDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const val = Number(bpmDraft);
+                        if (Number.isFinite(val) && val >= 40 && val <= 240) {
+                          onSetManualBpm?.(deckId, val);
+                          setBpmEditorOpen(false);
+                        }
+                      }
+                    }}
+                    className="w-24 rounded border border-white/[0.12] bg-ground px-2 py-1 font-mono-tabular text-xs text-ink focus:outline-none focus:border-live/60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = Number(bpmDraft);
+                      if (Number.isFinite(val) && val >= 40 && val <= 240) {
+                        onSetManualBpm?.(deckId, val);
+                        setBpmEditorOpen(false);
+                      }
+                    }}
+                    className="rounded bg-live px-2.5 py-1 text-[11px] font-semibold text-ground hover:opacity-90 cursor-pointer"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+                {onReanalyzeBpm ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onReanalyzeBpm(deckId);
+                      setBpmEditorOpen(false);
+                    }}
+                    className="rounded border border-white/[0.08] bg-ground px-2 py-1 text-[11px] font-medium text-ink-soft hover:bg-raised-2 hover:text-ink cursor-pointer"
+                  >
+                    Reanalizar BPM automáticamente
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
