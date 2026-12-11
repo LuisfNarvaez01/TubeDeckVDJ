@@ -1,9 +1,10 @@
-# AI Context — Proyecta (antes TubeDeck VDJ) (`v3.10.0`)
+# AI Context — Proyecta (antes TubeDeck VDJ) (`v3.10.1`)
 
 Documento de referencia técnica rápida para darle contexto inmediato del proyecto a cualquier asistente de IA.
 
 ## 1. Resumen del Proyecto
-- **Nombre / Paquete:** `Proyecta` desde v3.1 (antes `TubeDeck VDJ`). Paquete `tubedeck-vdj`, versión `3.10.0`, `appId` `com.tubedeck.vdj` — NO cambiar paquete ni appId (la actualización automática depende de ellos). La carpeta de datos sigue siendo `%APPDATA%/TubeDeck VDJ` (`LEGACY_DATA_FOLDER` en `src/main/index.ts`). Instalador: `Proyecta-Setup-<versión>.exe`.
+- **Nombre / Paquete:** `Proyecta` desde v3.1 (antes `TubeDeck VDJ`). Paquete `tubedeck-vdj`, versión `3.10.1`, `appId` `com.tubedeck.vdj` — NO cambiar paquete ni appId (la actualización automática depende de ellos). La carpeta de datos sigue siendo `%APPDATA%/TubeDeck VDJ` (`LEGACY_DATA_FOLDER` en `src/main/index.ts`). Instalador: `Proyecta-Setup-<versión>.exe`.
+- **Novedades en `v3.10.1`:** recuadro BPM compacto estilo VirtualDJ (`Normalizar` siempre visible, `÷2`/`×2`, `TAP` con respuesta inmediata, editor/reanalizador manual), velocidad real sostenida entre cargas/calidades/`play()` y ajuste de octavas en `SYNC`, **Centro de Notificaciones** compacto en la barra superior (sin banners de ancho completo), y filtro anti-mix/compilaciones en Modo Pulso y Radio YT (`src/shared/songQuality.ts` + búsquedas por artistas reales por género).
 - **Novedades en `v3.10.0`:** control remoto desde Lantify POS (`caps: ['ctl', 'flyers']`, órdenes `ctl`/`ctlres` con candado del DJ, `queue` periódico con avance real de reproducción y versión incremental, `remove { now: true }`, `chatreset` solo de sesión activa conservando historial SQLite, pedidos `Caja`), flyers con caché local segura en Pantalla 2 (descarga acotada en streaming y respaldo a tarjeta de texto), sincronía temporal en transiciones con retorno suave y botón **Normalizar**, detección de BPM protegida contra buffering/red lenta, y nivelación temporal de volumen en crossfades con retorno a `1.0`.
 - **Objetivo:** Cabina DJ/VDJ de doble pantalla para Windows que mezcla videos de YouTube en streaming en memoria (**sin descargar archivos multimedia al disco** durante la reproducción normal), permite intercalar archivos o carpetas locales, renderiza video compuesto a 60 fps en Pantalla 2 con transiciones WebGL2 y marcos configurables, y ofrece descarga opcional por lotes de sesiones del historial.
 - **Repositorio / Auto-Actualizaciones:** `https://github.com/LuisfNarvaez01/TubeDeckVDJ.git` (`electron-updater` vía GitHub Releases + workflow `.github/workflows/release.yml` activado al hacer push de tags `v*`).
@@ -13,7 +14,7 @@ Documento de referencia técnica rápida para darle contexto inmediato del proye
 - **Frontend:** React `19.3.1`, TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`), Zustand `5.1.0`, `lucide-react` (`1.76.0`).
 - **Audio y Video:** Web Audio API (`AudioDspEngine`, `AudioOutputRouter`), reproducción dual HTMLMediaElement (`DualDeckMediaSync`), WebGL2 / GLSL (`WebGLVideoCompositor` + `transitions.glsl.ts` + `effects.glsl.ts`), Canvas 2D (`OverlayCompositor`), WebRTC loopback (`outputRtcBridge`).
 - **Proceso Main / Persistencia:** `youtubei.js` `18.3.0`, binario `yt-dlp.exe` en `resources/bin/` (empaquetado en `extraResources` → `bin/`), `sql.js` `1.17.0` (SQLite WASM sin compilación nativa C++, `sql-wasm.wasm` en `extraResources`), `zod` `4.6.7`.
-- **Testing:** Vitest `5.1.1` (97 archivos, 510 pruebas unitarias/componentes/estrés en `3.10.0`) y Playwright `1.65.1` (`tests/e2e/appFlow.spec.ts` y `polish.spec.ts` para la cabina y continuidad de vistas; cuenta de prueba vía IPC, sin credenciales).
+- **Testing:** Vitest `5.1.1` (98 archivos, 515 pruebas unitarias/componentes/estrés en `3.10.1`) y Playwright `1.65.1` (`tests/e2e/appFlow.spec.ts` y `polish.spec.ts` para la cabina y continuidad de vistas; cuenta de prueba vía IPC, sin credenciales).
 
 ## 3. Arquitectura y Mapa de Archivos (`src/`)
 

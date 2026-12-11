@@ -23,7 +23,7 @@
 - **Cuenta y licencia:** se entra con la cuenta de Lantify (usuario o correo y contraseña). La licencia es un JWS Ed25519. El plan `proyecta` es solo Proyecta; los demás planes son del POS.
 - **Usuario:** Luis, en Colombia. Todo texto visible va en **español de Colombia**, corto y claro.
 - **Publicación:** repo GitHub `LuisfNarvaez01/TubeDeckVDJ`, instalador `Proyecta-Setup-X.Y.Z.exe` con autoactualización (`electron-updater`).
-- **Versión actual:** **3.10.0** (11 dic 2026).
+- **Versión actual:** **3.10.1** (11 dic 2026).
 
 ## 3. Stack
 
@@ -143,6 +143,13 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 ## 9. Bitácora (la más reciente arriba)
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-11 · Antigravity · Proyecta 3.10.1 · publicación
+- **Filtro estricto de canciones individuales en Modo Pulso y Radio YT (`src/shared/songQuality.ts`, `qualityFilter.ts`, `RecommendationEngine.ts`, `QueueAndAutomixEngine.ts`, `scoreCandidate.ts`):** `isIndividualSong()` rechaza videos en vivo, tracks fuera de `90–540 s` (1,5–9 min), compilaciones multipipe (`||`), mixes/megamixes/sets/enganchados/popurrís/playlists/colecciones/videos de 1+ horas y canales granja (`COMPILATION_CHANNEL_RE`) sin bloquear `Remix` ni canciones reales como `"24 Horas"`; integrado incluso cuando `!smart` y prohibiendo `genre === 'otros'` dentro de horarios estrictos en `scoreCandidate`.
+- **Búsquedas por artistas reales en Modo Pulso (`src/renderer/dj/pulso/schedulePlanner.ts`, `App.tsx`):** `GENRE_ARTIST_QUERIES` + `pickGenreSearchQuery()` rotan entre 5–6 artistas icónicos por género (sin palabras imán como `mix`, `top hits` o `exitos`) y filtran resultados con `passesQuality`.
+- **Panel BPM VirtualDJ, velocidad real y Centro de Notificaciones:** incluidos en esta publicación (`ed79e84`).
+- **Verificación en `3.10.1`:** `npm run typecheck`, `npm run build`, **98 archivos / 515 pruebas unitarias** (`npx vitest run --maxWorkers=2`) y **2 pruebas E2E Playwright** en verde.
+- **Sin pendiente para Lantify:** no cambió el contrato ni `localRequestPage.ts`. Tag `v3.10.1` publicado en GitHub.
 
 ### 2026-12-11 · Antigravity · main (post-3.10.0, sin publicar) · panel BPM estilo VirtualDJ, velocidad real y Centro de Notificaciones
 - **Velocidad real de audio/video en `SYNC`, calidad y cargas (`src/renderer/audio/DualDeckMediaSync.ts`, `App.tsx`):** `applyEffectivePlaybackRate` ahora asigna `defaultPlaybackRate` y `playbackRate` en ambos elementos, y reaplica la tasa + `preservesPitch` tras `load()`, `switchToMuxedBeforePlay()`, `hotSwapVideoQuality()`, `play()` y después de corregir fase con `seek()` (antes Chromium volvía `playbackRate` a `1.0`).
