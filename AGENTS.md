@@ -23,7 +23,7 @@
 - **Cuenta y licencia:** se entra con la cuenta de Lantify (usuario o correo y contraseña). La licencia es un JWS Ed25519. El plan `proyecta` es solo Proyecta; los demás planes son del POS.
 - **Usuario:** Luis, en Colombia. Todo texto visible va en **español de Colombia**, corto y claro.
 - **Publicación:** repo GitHub `LuisfNarvaez01/TubeDeckVDJ`, instalador `Proyecta-Setup-X.Y.Z.exe` con autoactualización (`electron-updater`).
-- **Versión actual:** **3.9.2** (8 dic 2026).
+- **Versión actual:** **3.10.0** (11 dic 2026).
 
 ## 3. Stack
 
@@ -143,6 +143,15 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 ## 9. Bitácora (la más reciente arriba)
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-11 · Antigravity · Proyecta 3.10.0 · publicación
+- **Correcciones pre-publicación de la auditoría de Claude:**
+  1. **Progreso en vivo en `queue` periódico (`CloudMusicConnector.ts`):** `reportQueueState()` guarda `lastQueueReceivedAt` y cada `sendQueueFrame()` (cada 15 s) recalcula `positionMs` con el tiempo transcurrido (acotado a `durationMs`, congelado si `paused: true`) para que la barra en la caja nunca retroceda.
+  2. **Retorno de ganancia tras transición (`tempoAndLoudness.ts`, `App.tsx`, `AudioDspEngine.ts`):** `stepGainReturn` desliza el multiplicador de nivelación de vuelta a `1.0` (`autoGainDb: 0`) en 3 s al terminar la mezcla (y restaura de inmediato al cancelar, cargar o expulsar), con guard en `AudioDspEngine.setDeckAutoGain` cuando DSP aún no inicia.
+  3. **Reseteo de chat conservando historial (`CloudMusicConnector.ts`, `ChatHistoryService.ts`, `MessagesCenter.tsx`):** `chatreset` (entrante y saliente) limpia únicamente el chat activo con `clearActiveSession('manual')`, eliminando `clearAll` para preservar el archivo por fecha en SQLite y aclarando esto en el diálogo de confirmación.
+  4. **Ajustes menores cerrados:** `QueueAndAutomixEngine.ts` sube `queueVersion` al descartar duplicados de radio en `tick()`; `lantifyControlBridge.ts` y `App.tsx` rechazan `next` con `NOT_FOUND` si el salto no avanzó; `src/main/index.ts`, `songRequestsModule.ts` y `CloudMusicConnector.ts` dejan pasar los timeouts reales (8,5 s / cierre de ventana) sin emitir falso `UNSUPPORTED` ni envenenar `ctlDedupe`; `CloudFlyersService.ts` añade `readBoundedResponseBody` y validación temprana de `content-type` para abortar descargas que superen 2 MB durante el stream.
+- **Verificación unitaria, carga/estrés y E2E:** `npm run typecheck`, `npm run build`, **97 archivos / 510 pruebas unitarias** (incluyendo ráfagas de 250 `ctl` + 20 ticks de cola, 50 ciclos de estrés de ganancia/pitch, aborto de streams de flyers y 10 `replaceItems` concurrentes) y **2 pruebas E2E Playwright** (`appFlow.spec.ts` y `polish.spec.ts`) en verde.
+- **Sin pendiente para Lantify:** nube v1.2 ya desplegada y contrato idéntico en los dos repos. Release `v3.10.0` subido a GitHub.
 
 ### 2026-12-11 · Antigravity · main (pre-publicación 3.10) · sync BPM, detección con red lenta y volumen en transiciones
 - **Sync temporal en transiciones y retorno a tempo original (`src/renderer/dj/tempoAndLoudness.ts`, `App.tsx`):** `beatMatchRef` ahora valida con `shouldAutoBeatMatchTransition` que ambos decks tengan BPM confiable (`bpmConfidence >= 0.45`, rango `60–200` BPM y diferencia `<= ±6 %`), aplica ajuste temporal (`synced: false`) sin dejar `SYNC` clavado y al finalizar el crossfade desliza el pitch suavemente de vuelta a `0 %` en 4 s (`stepTempoReturnPitch`), salvo ajuste manual del DJ. Además, cargar una canción limpia `pitchPercent: 0` / `synced: false`, y volver a pulsar `SYNC` cuando ya está activo normaliza el deck.
