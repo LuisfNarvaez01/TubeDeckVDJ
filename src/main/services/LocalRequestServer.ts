@@ -239,9 +239,11 @@ export class LocalRequestServer implements RequestConnector {
         return;
       }
       const address = req.socket.remoteAddress ?? 'unknown';
+      // On LAN, tie seat lock and request quotas to the device IP so clearing localStorage cannot bypass limits.
+      const deviceKey = clientKeyOf(address, '');
 
       if (req.method === 'GET' && path === '/api/info') {
-        return this.reply(res, { status: 200, body: { ...gateway.info('local'), online: true, theme: null } });
+        return this.reply(res, { status: 200, body: { ...gateway.info('local', deviceKey), online: true, theme: null } });
       }
       if (req.method === 'GET' && path === '/api/search') {
         return this.reply(res, await gateway.search(url.searchParams.get('q')));
@@ -255,8 +257,7 @@ export class LocalRequestServer implements RequestConnector {
         } catch {
           return this.reply(res, { status: 400, body: { error: 'Datos no válidos' } });
         }
-        const client = (body as { client?: unknown })?.client;
-        return this.reply(res, await gateway.request('local', body, clientKeyOf(address, client)));
+        return this.reply(res, await gateway.request('local', body, deviceKey));
       }
       if (req.method === 'POST' && (path === '/api/react' || path === '/api/vote')) {
         const raw = await readBody(req, MAX_BODY_BYTES);
@@ -267,12 +268,15 @@ export class LocalRequestServer implements RequestConnector {
           body = null;
         }
         if (body === null || typeof body !== 'object') return this.reply(res, { status: 400, body: { error: 'Datos no válidos' } });
-        // votes and reactions: the phone's own LAN address is the key (the page id is chosen by the caller)
-        const key = clientKeyOf(address, '');
-        return this.reply(res, path === '/api/react' ? gateway.react(key, body) : gateway.vote(key, body));
+        return this.reply(res, path === '/api/react' ? gateway.react(deviceKey, body) : gateway.vote(deviceKey, body));
+      }
+      const cancelMatch = /^\/api\/requests\/([a-f0-9]{32})\/cancel$/.exec(path);
+      if (req.method === 'POST' && cancelMatch) {
+        return this.reply(res, gateway.cancel('local', cancelMatch[1], deviceKey));
       }
       const m = /^\/api\/requests\/([a-f0-9]{32})$/.exec(path);
       if (req.method === 'GET' && m) return this.reply(res, gateway.status('local', m[1]));
+      if (req.method === 'DELETE' && m) return this.reply(res, gateway.cancel('local', m[1], deviceKey));
       return this.reply(res, { status: 404, body: { error: 'No encontrado' } });
     } catch {
       if (!res.headersSent) this.reply(res, { status: 500, body: { error: 'Algo falló. Intenta de nuevo.' } });

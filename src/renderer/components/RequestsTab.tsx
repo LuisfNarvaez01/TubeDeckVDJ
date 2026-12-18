@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Check, Film, Inbox, LoaderCircle, QrCode, RefreshCw, Settings2, UserRoundX, X } from 'lucide-react';
+import { Check, Film, Inbox, LoaderCircle, LockOpen, QrCode, RefreshCw, Settings2, UserRoundX, X } from 'lucide-react';
 import type { SongRequest } from '../../shared/types';
 import { currentCandidate } from '../dj/SongRequestBridge';
 import { activeQr, tableLabel, useSongRequestStore } from '../store/useSongRequestStore';
@@ -26,7 +26,8 @@ const controlBtn =
 const REJECT_LABELS: Record<string, string> = {
   NO_MATCH: 'No se encontró una canción válida',
   ALREADY_PLAYED: 'Ya sonó o ya estaba en la cola',
-  DJ_DECLINED: 'Rechazada por el DJ'
+  DJ_DECLINED: 'Rechazada por el DJ',
+  CLIENT_CANCELLED: 'Cancelada por el cliente'
 };
 
 function agoText(ms: number, now: number): string {
@@ -155,8 +156,27 @@ export function RequestsTab({
           }`}
         >
           <Check className="h-3 w-3" />
-          Aprobar automáticamente
+          Auto
         </button>
+        {(snapshot.lockedSeats?.length ?? 0) > 0 ? (
+          <button
+            type="button"
+            onClick={() => {
+              void window.tubedeckAPI?.unlockRequestSeats?.().then((res) => {
+                if (res?.success) {
+                  useSongRequestStore.getState().setSnapshot(res.data);
+                  useSongRequestStore.getState().setNote('Mesas desbloqueadas para que los clientes puedan corregirse.');
+                }
+              });
+            }}
+            aria-label={`Desbloquear ${snapshot.lockedSeats?.length ?? 0} mesas`}
+            title="Permitir que clientes que cambiaron de mesa registren una nueva"
+            className={`${controlBtn} shrink-0`}
+          >
+            <LockOpen className="h-3 w-3" />
+            <span className="font-mono-tabular">{snapshot.lockedSeats?.length}</span>
+          </button>
+        ) : null}
       </div>
 
       {!desk.djPresent && desk.posLinked ? (

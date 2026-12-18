@@ -139,9 +139,9 @@ describe('song request flow "Por internet" (Lantify Música relay)', () => {
 
   it('rejects ALREADY_PLAYED when the song played in the last 60 minutes or is queued', async () => {
     const { hub, relay, phone, engine, bridge, advance } = await cloudSetup();
-    await phone('r1', { client: 'phone-aaaaaaa1', table: '7', query: 'bichota' });
-    await phone('r2', { client: 'phone-aaaaaaa2', table: '3', query: 'bichota' });
-    await phone('r3', { client: 'phone-aaaaaaa3', table: '4', query: 'bichota' });
+    await phone('r1', { client: 'phone-aaaaaaa1', table: '7', guest: 'Ana', query: 'bichota' });
+    await phone('r2', { client: 'phone-aaaaaaa2', table: '3', guest: 'Luis', query: 'bichota' });
+    await phone('r3', { client: 'phone-aaaaaaa3', table: '4', guest: 'Sara', query: 'bichota' });
     await flush();
     const [r1, r2, r3] = hub.getRequests();
 
@@ -159,7 +159,7 @@ describe('song request flow "Por internet" (Lantify Música relay)', () => {
     const { hub, phone, bridge, snapshot } = await cloudSetup(async (q) => byQuery(q));
     hub.setPrefs({ autoApprove: true, maxPerTable: 2 });
     let n = 0;
-    for (const q of ['aa', 'bb', 'cc']) await phone(`r${n}`, { client: `phone-aaaaaaa${n++}`, table: '7', query: q });
+    for (const q of ['aa', 'bb', 'cc']) await phone(`r${n}`, { client: `phone-aaaaaaa${n++}`, table: '7', guest: 'Ana', query: q });
     await flush();
     await bridge.sync(snapshot());
     expect(hub.getRequests().map((r) => r.state)).toEqual(['queued', 'queued', 'pending']);

@@ -501,6 +501,30 @@ export function registerIpcHandlers(services: MainServices): void {
   ipcMain.handle(IPC_CHANNELS.REQUESTS_SET_REMOTE_LOCK, (_event, raw: unknown) =>
     snapshotAfter(() => requireRequests().setRemoteLock(z.boolean().parse(raw)))
   );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_UNLOCK_SEATS, (_event, raw: unknown) =>
+    snapshotAfter(() => requireRequests().unlockSeats(z.string().trim().max(40).optional().parse(raw)))
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_MARK_PENDING_REASON, (_event, raw: unknown) =>
+    wrapResult(() => {
+      const parsed = z
+        .object({ id: z.string().min(1).max(200), reason: z.enum(['limit_table', 'limit_hour', 'manual']) })
+        .parse(raw);
+      requireRequests().hub.markPendingReason(parsed.id, parsed.reason);
+    })
+  );
+  ipcMain.handle(IPC_CHANNELS.REQUESTS_SET_MOMENT, (_event, raw: unknown) =>
+    wrapResult(() => {
+      const parsed = z
+        .object({
+          title: z.string().trim().max(60),
+          body: z.string().trim().max(140),
+          genres: z.array(z.string().trim().max(32)).max(8)
+        })
+        .nullable()
+        .parse(raw);
+      requireRequests().hub.setMoment(parsed);
+    })
+  );
   ipcMain.handle(IPC_CHANNELS.REQUESTS_CHAT_RESET, () =>
     snapshotAfter(() => requireRequests().resetChat())
   );

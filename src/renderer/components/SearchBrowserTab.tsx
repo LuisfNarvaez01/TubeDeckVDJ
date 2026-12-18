@@ -233,8 +233,8 @@ export function SearchBrowserTab({
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       {/* Search + filters toolbar */}
-      <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
-        <div className="flex min-w-64 flex-1 items-center gap-1.5 rounded-full border border-white/[0.08] bg-ground py-1 pl-3 pr-1 focus-within:border-white/25">
+      <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-44 flex-1 items-center gap-1.5 rounded-full border border-white/[0.08] bg-ground py-1 pl-2.5 pr-1 focus-within:border-white/25">
           <Search className="h-4 w-4 shrink-0 text-faint" />
           <input
             type="text"
@@ -295,7 +295,7 @@ export function SearchBrowserTab({
                   type="button"
                   onClick={() => setQuickFilter(id)}
                   aria-pressed={quickFilter === id}
-                  className={`rounded-full px-2.5 py-1 font-medium transition-colors duration-150 cursor-pointer ${
+                  className={`rounded-full px-2 py-1 font-medium transition-colors duration-150 cursor-pointer ${
                     quickFilter === id
                       ? 'bg-ink text-ground'
                       : 'bg-raised text-ink-soft hover:bg-raised-2 hover:text-ink'
@@ -531,6 +531,18 @@ export function SearchBrowserTab({
                           <Play className="h-3 w-3 fill-current" />
                           Poner ahora
                         </button>
+                        {onPlayNextInQueue ? (
+                          <button
+                            type="button"
+                            onClick={() => onPlayNextInQueue(track)}
+                            aria-label={`Poner como siguiente: ${track.title}`}
+                            title="Poner como siguiente"
+                            className="inline-flex items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2 py-1.5 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+                          >
+                            <ArrowUpToLine className="h-3.5 w-3.5" />
+                            <span className="sr-only">Siguiente</span>
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => onAddToQueue([track])}
@@ -640,6 +652,18 @@ export function SearchBrowserTab({
                         <Play className="h-3 w-3 fill-current" />
                         Poner ahora
                       </button>
+                      {onPlayNextInQueue ? (
+                        <button
+                          type="button"
+                          onClick={() => onPlayNextInQueue(track)}
+                          aria-label={`Poner como siguiente: ${track.title}`}
+                          title="Poner como siguiente"
+                          className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2 py-1 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+                        >
+                          <ArrowUpToLine className="h-3 w-3" />
+                          Siguiente
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => onAddToQueue([track])}

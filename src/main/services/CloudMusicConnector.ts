@@ -165,6 +165,7 @@ export class CloudMusicConnector implements RequestConnector {
     this.connection = this.stored ? 'offline' : 'unregistered';
     deps.hub.registerConnector(this);
     deps.hub.onPageChange(() => this.sendInfo());
+    deps.hub.onMomentChange(() => this.sendInfo());
     deps.hub.onChange(() => this.sendDesk());
     deps.karaoke?.onInfoChange(() => this.onKaraokeChange());
   }

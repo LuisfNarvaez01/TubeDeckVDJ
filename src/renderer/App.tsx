@@ -133,7 +133,7 @@ import {
 } from './dj/pulso/silenceTrim';
 import { evaluatePulsoTransitionCurve, hasPulsoManualMixerEdit, capturePulsoDeckSnapshot, restorePulsoDeckSnapshot, releasePulsoDspOwnership, type PulsoDeckSnapshot } from './dj/pulso/transitionCurves';
 import { passesQuality } from './dj/automix/qualityFilter';
-import { pickGenreSearchQuery } from './dj/pulso/schedulePlanner';
+import { buildGuestMomentFromSlot, pickGenreSearchQuery } from './dj/pulso/schedulePlanner';
 import { bpmConfidenceForEstimate, planPulsoTransition, type PulsoTransitionStrategy } from './dj/pulso/transitionPlanner';
 import { useDeckStore } from './store/useDeckStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -522,6 +522,7 @@ export function App(): ReactElement {
   const audibleMsRef = useRef<Record<DeckId, number>>({ A: 0, B: 0 });
   /** Bumped on every load/eject so a slower, older load can never overwrite a newer one. */
   const loadSeqRef = useRef<Record<DeckId, number>>({ A: 0, B: 0 });
+  const lastMomentKeyRef = useRef<string>('');
   const lastLoggedTrackRef = useRef<Record<DeckId, string>>({ A: '', B: '' });
 
   const dspRef = useRef<AudioDspEngine | null>(null);
@@ -593,7 +594,8 @@ export function App(): ReactElement {
               : Promise.resolve({ success: false as const, error: 'Sin conexión con el proceso principal' }),
           nowPlaying: (np) => window.tubedeckAPI?.reportNowPlaying?.(np) ?? Promise.resolve(),
           upNext: (next) => window.tubedeckAPI?.reportUpNext?.(next) ?? Promise.resolve(),
-          queueOrder: (ids) => window.tubedeckAPI?.reportQueueOrder?.(ids) ?? Promise.resolve()
+          queueOrder: (ids) => window.tubedeckAPI?.reportQueueOrder?.(ids) ?? Promise.resolve(),
+          markPendingReason: (id, reason) => window.tubedeckAPI?.markRequestPendingReason?.(id, reason) ?? Promise.resolve()
         },
         queue: {
           enqueue: (track, source, request) => queueEngineRef.current.enqueue(track, source, request),
@@ -603,6 +605,7 @@ export function App(): ReactElement {
       })
   );
   const [upNextTab, setUpNextTab] = useState<'queue' | 'requests'>('queue');
+  const [queueExpanded, setQueueExpanded] = useState(false);
   const requestMode = useSongRequestStore((s) => s.snapshot.mode);
   const remoteLock = useSongRequestStore((s) => Boolean(s.snapshot.desk.remoteLock));
   const cloudConnection = useSongRequestStore((s) => s.snapshot.cloud.connection);
@@ -2315,10 +2318,20 @@ export function App(): ReactElement {
                 const status = queueEngineRef.current.getPulsoStatus();
                 p.setTandaStatus(p.enabled ? status.tanda : null);
                 p.setActiveScheduleLabel(p.enabled ? status.activeScheduleSlot?.label ?? null : null);
+                const moment = p.enabled ? buildGuestMomentFromSlot(status.activeScheduleSlot) : null;
+                const momentKey = moment ? JSON.stringify(moment) : '';
+                if (momentKey !== lastMomentKeyRef.current) {
+                  lastMomentKeyRef.current = momentKey;
+                  void window.tubedeckAPI?.setRequestsMoment?.(moment);
+                }
               });
-          } else if (pulsoSt.tandaStatus || pulsoSt.activeScheduleLabel) {
+          } else if (pulsoSt.tandaStatus || pulsoSt.activeScheduleLabel || lastMomentKeyRef.current !== '') {
             pulsoSt.setTandaStatus(null);
             pulsoSt.setActiveScheduleLabel(null);
+            if (lastMomentKeyRef.current !== '') {
+              lastMomentKeyRef.current = '';
+              void window.tubedeckAPI?.setRequestsMoment?.(null);
+            }
           }
         }
       }
@@ -2513,10 +2526,35 @@ export function App(): ReactElement {
     }
   };
 
+  const promoteQueueItemToNext = useCallback(
+    (queueId: string): void => {
+      const decksNow = useDeckStore.getState().decks;
+      const activeDeck: DeckId = useMixerStore.getState().crossfader <= 0.5 ? 'A' : 'B';
+      const inactiveDeck: DeckId = activeDeck === 'A' ? 'B' : 'A';
+      const canEvictInactive = !decksNow[inactiveDeck].playing && !crossfadeAnimRef.current;
+      const { evictedDeck } = queueEngineRef.current.promoteToNext(
+        queueId,
+        canEvictInactive ? inactiveDeck : undefined
+      );
+      if (evictedDeck && !decksNow[evictedDeck].playing && !crossfadeAnimRef.current) {
+        loadSeqRef.current[evictedDeck] += 1;
+        setDeckPatch(evictedDeck, {
+          track: null,
+          playing: false,
+          loading: false,
+          error: null,
+          currentTimeSec: 0,
+          durationSec: 0
+        });
+      }
+      libraryStore.setQueue(queueEngineRef.current.getQueue());
+    },
+    [libraryStore, setDeckPatch]
+  );
+
   const handlePlayNextInQueue = (track: YouTubeTrack) => {
     const item = queueEngineRef.current.enqueue(track);
-    queueEngineRef.current.moveToNext(item.queueId);
-    libraryStore.setQueue(queueEngineRef.current.getQueue());
+    promoteQueueItemToNext(item.queueId);
     libraryStore.setAutomixStatusNote(`"${track.title}" movido a Siguiente.`);
   };
 
@@ -3882,6 +3920,8 @@ export function App(): ReactElement {
     <QueueTab
       simpleMode={simpleMode}
       hideTitle={simpleMode || showRequestsTab}
+      expanded={!simpleMode && queueExpanded}
+      onToggleExpand={!simpleMode ? () => setQueueExpanded((v) => !v) : undefined}
       pulsoSlot={!simpleMode ? <PulsoControl compact /> : undefined}
       onLoadFromQueue={async (deck, queueId) => {
         const item = queueEngineRef.current.dequeueById(queueId);
@@ -3894,8 +3934,7 @@ export function App(): ReactElement {
         libraryStore.setQueue(queueEngineRef.current.getQueue());
       }}
       onMoveToNext={(queueId) => {
-        queueEngineRef.current.moveToNext(queueId);
-        libraryStore.setQueue(queueEngineRef.current.getQueue());
+        promoteQueueItemToNext(queueId);
       }}
       onRemoveQueueItem={(queueId) => {
         const removed = queueEngineRef.current.removeByUser(queueId);
@@ -4495,8 +4534,8 @@ export function App(): ReactElement {
             }`
         }
       >
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(300px,340px)] gap-2.5 2xl:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="flex min-h-0 min-w-0 flex-col gap-2">
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(340px,38%)] gap-2.5 xl:grid-cols-[minmax(0,1fr)_minmax(360px,35%)] 2xl:grid-cols-[minmax(0,1fr)_420px]">
+          <div className={`min-h-0 min-w-0 flex-col gap-2 ${queueExpanded ? 'hidden' : 'flex'}`}>
             <div className="flex items-center justify-between gap-2">
               <nav className="relative grid w-fit grid-cols-4 rounded-lg border border-white/[0.06] bg-ground p-0.5 text-xs">
                 <span
@@ -4596,7 +4635,7 @@ export function App(): ReactElement {
             {...trackDropProps('queue')}
             tabIndex={-1}
             aria-label="Siguiente"
-            className="flex min-h-0 min-w-0 flex-col rounded-lg focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+            className={`flex min-h-0 min-w-0 flex-col rounded-lg focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25 ${queueExpanded ? 'col-span-2' : ''}`}
           >
             {showRequestsTab ? (
               <div role="tablist" aria-label="Siguiente y pedidos" className="mb-2 flex shrink-0 items-center gap-1">

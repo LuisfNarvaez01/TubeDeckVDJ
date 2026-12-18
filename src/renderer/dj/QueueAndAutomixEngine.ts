@@ -414,21 +414,57 @@ export class QueueAndAutomixEngine {
     return true;
   }
 
-  moveToNext(queueId: string): void {
+  /**
+   * Moves `queueId` to index 0 as the real next song. If an item was preloaded/loaded
+   * onto `inactiveDeck` (or any claimed deck when omitted), it returns to `pending`
+   * and that deck claim is cleared so the promoted song actually plays next.
+   * When `inactiveDeck` holds a manual load claim, that claim is cleared too.
+   */
+  promoteToNext(queueId: string, inactiveDeck?: DeckId): { evictedDeck: DeckId | null; promoted: QueueItem | null } {
     const idx = this.queue.findIndex((q) => q.queueId === queueId);
-    if (idx <= 0) return;
+    if (idx === -1) return { evictedDeck: null, promoted: null };
     const item = this.queue[idx];
-    if (item.status === 'loaded' || item.status === 'preloading') return;
+    if (item.status === 'loaded' || item.status === 'preloading') {
+      item.pinned = true;
+      return { evictedDeck: null, promoted: item };
+    }
 
-    // Insert at the first pending slot so already-preloaded deck stays undisturbed
-    let targetIdx = this.queue.findIndex((q) => q.status === 'pending' || q.status === 'failed');
-    if (targetIdx === -1) targetIdx = 0;
+    let evictedDeck: DeckId | null = null;
+    const decksToCheck: DeckId[] = inactiveDeck ? [inactiveDeck] : ['A', 'B'];
+    for (const deck of decksToCheck) {
+      const claim = this.preloadedForDeck[deck];
+      if (!claim) continue;
+      if (claim === MANUAL_DECK_CLAIM) {
+        if (inactiveDeck === deck) {
+          delete this.preloadedForDeck[deck];
+          this.transitionedForDeck[deck] = false;
+          evictedDeck = deck;
+        }
+        continue;
+      }
+      const claimed = this.queue.find((q) => q.queueId === claim);
+      if (claimed && (claimed.status === 'loaded' || claimed.status === 'preloading')) {
+        claimed.status = 'pending';
+        claimed.errorMessage = undefined;
+      }
+      delete this.preloadedForDeck[deck];
+      this.transitionedForDeck[deck] = false;
+      evictedDeck = deck;
+    }
+
     item.pinned = true;
-    if (idx === targetIdx) return;
-    this.queue.splice(idx, 1);
-    const adjusted = idx < targetIdx ? targetIdx - 1 : targetIdx;
-    this.queue.splice(adjusted, 0, item);
-    this.queueVersion += 1;
+    if (idx > 0) {
+      this.queue.splice(idx, 1);
+      this.queue.unshift(item);
+      this.queueVersion += 1;
+    } else if (evictedDeck) {
+      this.queueVersion += 1;
+    }
+    return { evictedDeck, promoted: item };
+  }
+
+  moveToNext(queueId: string): void {
+    this.promoteToNext(queueId);
   }
 
   interleaveBySource(): void {

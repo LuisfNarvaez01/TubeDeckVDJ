@@ -68,20 +68,50 @@ export function toGuestTrack(t: YouTubeTrack): GuestTrack {
   };
 }
 
+export interface LockedSeat {
+  table: string;
+  guest: string;
+  lockedAt: number;
+}
+
 export class GuestGateway {
   private readonly now: () => number;
   private readonly served = new Map<string, { track: YouTubeTrack; at: number }>();
   private readonly clients = new Map<string, { lastAtMs: number; ids: string[] }>();
+  private readonly lockedSeats = new Map<string, LockedSeat>();
 
   constructor(private readonly deps: GuestGatewayDeps) {
     this.now = deps.now ?? Date.now;
   }
 
+  listLockedSeats(): Array<{ table: string; guest: string }> {
+    return [...this.lockedSeats.values()].map((s) => ({ table: s.table, guest: s.guest }));
+  }
+
+  unlockSeats(table?: string): number {
+    const target = typeof table === 'string' ? table.trim().toLowerCase() : '';
+    if (!target) {
+      const count = this.lockedSeats.size;
+      this.lockedSeats.clear();
+      return count;
+    }
+    let removed = 0;
+    for (const [key, seat] of this.lockedSeats.entries()) {
+      if (seat.table.trim().toLowerCase() === target) {
+        this.lockedSeats.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   /** `local` may carry a flyer; the cloud (default) only gets the generated card. */
-  info(origin: 'local' | 'cloud' = 'cloud'): Record<string, unknown> {
+  info(origin: 'local' | 'cloud' = 'cloud', clientKey?: string): Record<string, unknown> {
     const np = this.deps.hub.getNowPlaying();
     const next = this.deps.hub.getUpNext();
     const page = this.deps.hub.getPageSettings();
+    const prefs = this.deps.hub.getPrefs();
+    const desk = this.deps.hub.getDesk();
     const effectiveReview = resolveEffectiveGoogleReview(
       this.deps.ecosystemGoogleReview?.() ?? null,
       page.googleReview ?? null
@@ -95,14 +125,51 @@ export class GuestGateway {
           source: effectiveReview?.source ?? 'local'
         }
       : null;
+
+    const now = this.now();
+    const maxPerTable = desk.djPresent ? prefs.maxPerTable : desk.autopilot.maxPerTable;
+    const limits: Record<string, unknown> = {
+      maxOpenPerClient: MAX_OPEN_PER_CLIENT,
+      maxPerTable,
+      maxPerHour: prefs.maxPerHour,
+      cooldownSec: Math.round(CLIENT_COOLDOWN_MS / 1000),
+      autoApprove: Boolean(prefs.autoApprove || !desk.djPresent)
+    };
+    if (clientKey) {
+      const client = this.clients.get(clientKey);
+      const openByClient = client
+        ? client.ids.filter((id) => {
+            const r = this.deps.hub.find(origin, id);
+            return r !== null && r.state !== 'played' && r.state !== 'rejected';
+          }).length
+        : 0;
+      const cooldownLeftSec =
+        client && now - client.lastAtMs < CLIENT_COOLDOWN_MS
+          ? Math.ceil((CLIENT_COOLDOWN_MS - (now - client.lastAtMs)) / 1000)
+          : 0;
+      const locked = this.lockedSeats.get(clientKey) ?? null;
+      limits.openByClient = openByClient;
+      limits.cooldownLeftSec = cooldownLeftSec;
+      limits.lockedSeat = locked ? { table: locked.table, guest: locked.guest } : null;
+      limits.tableUsedLastHour = locked ? this.deps.hub.tableUsedLastHour(origin, locked.table, now) : 0;
+    }
+
+    const queuedIds = this.deps.hub.getQueuedVideoIds();
+    const queuedVideoIds = np?.videoId && !queuedIds.includes(np.videoId)
+      ? [np.videoId, ...queuedIds]
+      : queuedIds;
+
     return {
       venueName: page.venueName,
       accepting: this.deps.hub.getMode() !== 'off',
-      nowPlaying: np ? { title: np.title, artist: np.artist } : null,
+      nowPlaying: np ? { title: np.title, artist: np.artist, ...(np.videoId ? { videoId: np.videoId } : {}) } : null,
       upNext: next ? { title: next.title, artist: next.artist } : null,
       promo: this.deps.promos?.active(origin) ?? null,
       karaoke: this.deps.karaoke?.info() ?? null,
-      googleReview
+      googleReview,
+      limits,
+      moment: this.deps.hub.getMoment(),
+      queuedVideoIds
     };
   }
 
@@ -140,6 +207,16 @@ export class GuestGateway {
     }
     const body = parsed.data;
     const now = this.now();
+    // Enforce first registered table + name per device so guests cannot bypass table limits.
+    let seat = this.lockedSeats.get(clientKey);
+    if (!seat) {
+      const table = body.table.trim();
+      const guest = maskProfanity(body.guest.trim());
+      if (table.length < 1 || guest.length < 2) {
+        return { status: 400, body: { error: 'Escribe tu mesa y tu nombre para pedir canciones.' } };
+      }
+      seat = { table, guest, lockedAt: now };
+    }
     const client = this.clients.get(clientKey) ?? { lastAtMs: -Infinity, ids: [] };
     client.ids = client.ids.filter((id) => {
       const r = hub.find(origin, id);
@@ -173,18 +250,36 @@ export class GuestGateway {
     client.lastAtMs = now;
     client.ids.push(externalId);
     this.clients.set(clientKey, client);
+    this.lockedSeats.set(clientKey, seat);
     // ingest() adds the request synchronously; a free-text search keeps going in the background
     void hub.ingest(origin, [
       {
         externalId,
-        table: body.table,
-        guest: maskProfanity(body.guest),
+        table: seat.table,
+        guest: seat.guest,
         query: singerQuery,
         createdAt: new Date(now).toISOString(),
         track: picked ?? undefined
       }
     ]);
     return { status: 201, body: this.withTurn(origin, externalId, { ...(hub.view(origin, externalId) ?? { id: externalId, state: 'searching', query }) }) };
+  }
+
+  /** Lets a guest cancel their own request while it is still pending or searching. */
+  cancel(origin: SongRequestOrigin, externalId: string, clientKey: string): GuestReply {
+    const client = this.clients.get(clientKey);
+    if (!client || !client.ids.includes(externalId)) {
+      return { status: 403, body: { error: 'No puedes cancelar este pedido.' } };
+    }
+    const existing = this.deps.hub.find(origin, externalId);
+    if (!existing) return { status: 404, body: { error: 'Pedido no encontrado.' } };
+    if (existing.state !== 'pending' && existing.state !== 'searching') {
+      return { status: 409, body: { error: 'Esta canción ya fue atendida y no se puede cancelar.' } };
+    }
+    this.deps.hub.cancelByGuest(origin, externalId);
+    client.ids = client.ids.filter((id) => id !== externalId);
+    this.clients.set(clientKey, client);
+    return { status: 200, body: { ...(this.deps.hub.view(origin, externalId) ?? { id: externalId, state: 'rejected', reason: 'Cancelado por ti.' }) } };
   }
 
   status(origin: SongRequestOrigin, externalId: string): GuestReply {

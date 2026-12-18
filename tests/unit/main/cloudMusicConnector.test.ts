@@ -101,7 +101,7 @@ describe('CloudMusicConnector ("Por internet")', () => {
     await flush();
     expect(s.last('res')).toMatchObject({ rid: 'r1', status: 200, body: { items: [{ title: 'KAROL G - BICHOTA (Official Video)' }] } });
 
-    s.push({ t: 'req', rid: 'r2', op: 'request', body: { client: 'phone-aaaaaaaa', table: '7', videoId: RESULTS[0].videoId }, clientKey: 'k1' });
+    s.push({ t: 'req', rid: 'r2', op: 'request', body: { client: 'phone-aaaaaaaa', table: '7', guest: 'Ana', videoId: RESULTS[0].videoId }, clientKey: 'k1' });
     await flush();
     const res = s.last('res') as { rid: string; status: number; body: { id: string; state: string } };
     expect(res).toMatchObject({ rid: 'r2', status: 201, body: { state: 'pending' } });
@@ -121,7 +121,7 @@ describe('CloudMusicConnector ("Por internet")', () => {
     const s = await connected();
     s.push({ t: 'req', rid: 'r1', op: 'search', q: 'bichota' });
     await flush();
-    s.push({ t: 'req', rid: 'r2', op: 'request', body: { client: 'phone-aaaaaaaa', table: '7', videoId: RESULTS[0].videoId }, clientKey: 'k1' });
+    s.push({ t: 'req', rid: 'r2', op: 'request', body: { client: 'phone-aaaaaaaa', table: '7', guest: 'Ana', videoId: RESULTS[0].videoId }, clientKey: 'k1' });
     await flush();
     const res = s.last('res') as { body: { id: string } };
     const req = hub.getRequests()[0];

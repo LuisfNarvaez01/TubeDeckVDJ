@@ -192,6 +192,16 @@ export function SuggestionsTab({
             </button>
             <button
               type="button"
+              onClick={() => onPlayNextInQueue(t)}
+              aria-label={`Poner como siguiente: ${t.title}`}
+              title="Poner como siguiente"
+              className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-raised px-2 py-1 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"
+            >
+              <ArrowUpToLine className="h-3 w-3" />
+              Siguiente
+            </button>
+            <button
+              type="button"
               onClick={() => onAddToQueue([t])}
               aria-label={`A la cola: ${t.title}`}
               className="rounded-md border border-white/[0.08] bg-raised px-2 py-1 text-[11px] font-semibold text-ink-soft transition-colors duration-150 hover:bg-raised-2 hover:text-ink cursor-pointer"

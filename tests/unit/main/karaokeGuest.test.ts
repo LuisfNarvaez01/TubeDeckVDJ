@@ -48,12 +48,12 @@ describe('GuestGateway with karaoke', () => {
   it('a singer request filters the name, adds karaoke to free text and returns position/ahead', async () => {
     const { gateway, hub, karaoke } = build();
     hub.setMode('cloud');
-    const closed = await gateway.request('cloud', { client: CLIENT, query: 'bichota', singer: { name: 'Ana' } }, 'k1');
+    const closed = await gateway.request('cloud', { client: CLIENT, table: '4', guest: 'Ana', query: 'bichota', singer: { name: 'Ana' } }, 'k1');
     expect(closed.status).toBe(409);
     karaoke.setFlags({ singers: true });
-    const bad = await gateway.request('cloud', { client: CLIENT, query: 'bichota', singer: { name: 'Hijueputa' } }, 'k1');
+    const bad = await gateway.request('cloud', { client: CLIENT, table: '4', guest: 'Ana', query: 'bichota', singer: { name: 'Hijueputa' } }, 'k1');
     expect(bad.status).toBe(400);
-    const ok = await gateway.request('cloud', { client: CLIENT, query: 'bichota', singer: { name: 'Ana', table: '4' } }, 'k1');
+    const ok = await gateway.request('cloud', { client: CLIENT, table: '4', guest: 'Ana', query: 'bichota', singer: { name: 'Ana', table: '4' } }, 'k1');
     expect(ok.status).toBe(201);
     expect(ok.body).toMatchObject({ singer: true, position: 1, ahead: 0 });
     expect(hub.getRequests()[0].query).toBe('bichota karaoke');
@@ -64,7 +64,7 @@ describe('GuestGateway with karaoke', () => {
   it('names in the table field of normal requests are masked before reaching the screen', async () => {
     const { gateway, hub } = build();
     hub.setMode('cloud');
-    const r = await gateway.request('cloud', { client: CLIENT, query: 'bichota', guest: 'Puta Luis' }, 'k2');
+    const r = await gateway.request('cloud', { client: CLIENT, table: '4', query: 'bichota', guest: 'Puta Luis' }, 'k2');
     expect(r.status).toBe(201);
     expect(hub.getRequests()[0].guest).toBe('**** Luis');
   });

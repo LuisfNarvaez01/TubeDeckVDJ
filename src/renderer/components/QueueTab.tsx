@@ -7,6 +7,8 @@ import {
   ChevronDown,
   Film,
   HardDrive,
+  Maximize2,
+  Minimize2,
   Music,
   QrCode,
   Radio,
@@ -46,6 +48,8 @@ interface QueueTabProps {
   hideTitle?: boolean;
   simpleMode?: boolean;
   pulsoSlot?: ReactNode;
+  expanded?: boolean;
+  onToggleExpand?: () => void;
 }
 
 const selectClass =
@@ -73,7 +77,9 @@ export function QueueTab({
   onOpenTasteSetup,
   hideTitle = false,
   simpleMode = false,
-  pulsoSlot
+  pulsoSlot,
+  expanded = false,
+  onToggleExpand
 }: QueueTabProps): ReactElement {
   const queue = useLibraryStore((s) => s.queue);
   const automixEnabled = useLibraryStore((s) => s.automixEnabled);
@@ -177,6 +183,22 @@ export function QueueTab({
               >
                 <Settings2 className="h-3.5 w-3.5" />
               </button>
+              {onToggleExpand ? (
+                <button
+                  type="button"
+                  onClick={onToggleExpand}
+                  aria-pressed={expanded}
+                  aria-label={expanded ? 'Contraer cola' : 'Expandir cola'}
+                  title={expanded ? 'Volver a vista dividida' : 'Expandir la cola a todo el ancho'}
+                  className={`rounded-md border p-1 transition-colors duration-150 cursor-pointer ${
+                    expanded
+                      ? 'border-live/50 bg-live/12 text-live'
+                      : 'border-white/[0.06] bg-raised text-muted hover:text-ink'
+                  }`}
+                >
+                  {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </button>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -362,7 +384,7 @@ export function QueueTab({
                     overIdx === idx ? 'bg-raised-2 shadow-[inset_0_2px_0_#22E1F0]' : ''
                   } ${dragIdx === idx ? 'opacity-50' : ''}`}
                 >
-                  <div className="relative aspect-video w-[88px] shrink-0 cursor-grab overflow-hidden rounded bg-raised">
+                  <div className={`relative aspect-video shrink-0 cursor-grab overflow-hidden rounded bg-raised ${expanded ? 'w-[80px]' : 'w-[60px]'}`}>
                     {item.track.thumbnailUrl ? (
                       <img
                         src={item.track.thumbnailUrl}
@@ -486,9 +508,9 @@ export function QueueTab({
                         <span />
                       )}
 
-                      <div className={`flex items-center gap-0.5 transition-opacity duration-150 ${simpleMode ? 'opacity-90 group-hover:opacity-100' : 'opacity-60 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+                      <div className="flex items-center gap-0.5">
                         {!simpleMode ? (
-                          <>
+                          <div className={`flex items-center gap-0.5 transition-opacity duration-150 ${expanded ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
                             <button
                               type="button"
                               onClick={() => onLoadFromQueue('A', item.queueId)}
@@ -505,7 +527,7 @@ export function QueueTab({
                             >
                               B
                             </button>
-                          </>
+                          </div>
                         ) : null}
                         {idx > 0 && item.status === 'pending' ? (
                           <button
@@ -518,24 +540,26 @@ export function QueueTab({
                             <ArrowUpToLine className="h-3 w-3" />
                           </button>
                         ) : null}
-                        <button
-                          type="button"
-                          onClick={() => onReorderQueue(idx, idx - 1)}
-                          disabled={idx === 0}
-                          className={iconBtn}
-                          aria-label="Subir"
-                        >
-                          <ArrowUp className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onReorderQueue(idx, idx + 1)}
-                          disabled={idx === queue.length - 1}
-                          className={iconBtn}
-                          aria-label="Bajar"
-                        >
-                          <ArrowDown className="h-3 w-3" />
-                        </button>
+                        <div className={`flex items-center gap-0.5 transition-opacity duration-150 ${expanded || simpleMode ? 'opacity-90' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+                          <button
+                            type="button"
+                            onClick={() => onReorderQueue(idx, idx - 1)}
+                            disabled={idx === 0}
+                            className={iconBtn}
+                            aria-label="Subir"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onReorderQueue(idx, idx + 1)}
+                            disabled={idx === queue.length - 1}
+                            className={iconBtn}
+                            aria-label="Bajar"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                        </div>
                         <button
                           type="button"
                           onClick={() => onRemoveQueueItem(item.queueId)}

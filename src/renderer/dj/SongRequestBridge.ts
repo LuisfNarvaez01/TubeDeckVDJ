@@ -30,6 +30,8 @@ export interface SongRequestBridgeApi {
   upNext?: (next: UpNextInfo | null) => Promise<unknown>;
   /** Request ids in queue order (first = next to play); optional for older test fakes. */
   queueOrder?: (requestIds: string[]) => Promise<unknown>;
+  /** Reports why a request stayed pending instead of auto-approving. */
+  markPendingReason?: (id: string, reason: 'limit_table' | 'limit_hour' | 'manual') => Promise<unknown>;
 }
 
 export interface SongRequestBridgeQueue {
@@ -139,7 +141,13 @@ export class SongRequestBridge {
     if (!this.autoRules()) return;
     for (const req of snapshot.requests) {
       if (req.state !== 'pending' || this.autoHandled.has(req.id)) continue;
-      if (this.overLimit(this.whoKey(req))) continue; // waits for the DJ / the POS; retried on the next snapshot
+      const reason = this.limitReason(this.whoKey(req));
+      if (reason) {
+        if (req.pendingReason !== reason) {
+          void this.deps.api.markPendingReason?.(req.id, reason);
+        }
+        continue; // waits for the DJ / the POS; retried on the next snapshot
+      }
       this.autoHandled.add(req.id);
       await this.approve(req);
     }
@@ -164,12 +172,19 @@ export class SongRequestBridge {
     return { hour: this.approvals.length, table: this.approvals.filter((a) => a.table === table).length };
   }
 
+  /** Returns why auto-approve must pause for this request, or null when allowed. */
+  limitReason(table: string): 'limit_table' | 'limit_hour' | null {
+    const rules = this.autoRules() ?? this.prefs;
+    if (!rules) return null;
+    const counts = this.countsFor(table);
+    if (counts.table >= rules.maxPerTable) return 'limit_table';
+    if (counts.hour >= rules.maxPerHour) return 'limit_hour';
+    return null;
+  }
+
   /** True when auto-approve must leave this table's request to the DJ (or the POS). */
   overLimit(table: string): boolean {
-    const rules = this.autoRules() ?? this.prefs;
-    if (!rules) return false;
-    const counts = this.countsFor(table);
-    return counts.hour >= rules.maxPerHour || counts.table >= rules.maxPerTable;
+    return this.limitReason(table) !== null;
   }
 
   /** Queues the request's current candidate, or rejects it with ALREADY_PLAYED if it would repeat. */

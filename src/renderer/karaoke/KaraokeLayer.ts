@@ -32,11 +32,14 @@ const RECAP_SHOW_MS = 20_000;
 const ACCENT = '#22E1F0';
 const ACCENT_2 = '#FF4FA8';
 
+import { sampleReactionFrame } from './reactionAnimation';
+
 interface Floating {
   id: KaraokeReactionId;
   startMs: number;
   x: number;
   drift: number;
+  seed: number;
 }
 
 function clamp01(v: number): number {
@@ -91,7 +94,13 @@ export class KaraokeLayer {
   /** A reaction from a phone. Only ids on the list; at most 12 on screen (the oldest goes). */
   addReaction(id: string): void {
     if (!(KARAOKE_REACTION_IDS as readonly string[]).includes(id)) return;
-    this.floating.push({ id: id as KaraokeReactionId, startMs: -1, x: 0.08 + Math.random() * 0.84, drift: (Math.random() - 0.5) * 60 });
+    this.floating.push({
+      id: id as KaraokeReactionId,
+      startMs: -1,
+      x: 0.08 + Math.random() * 0.84,
+      drift: (Math.random() - 0.5) * 60,
+      seed: Math.random()
+    });
     while (this.floating.length > MAX_FLOATING_REACTIONS) this.floating.shift();
   }
 
@@ -537,14 +546,36 @@ export class KaraokeLayer {
     for (const f of this.floating) {
       if (f.startMs < 0) f.startMs = nowMs;
       const t = (nowMs - f.startMs) / REACTION_LIFE_MS;
-      if (this.reduced) {
-        // no movement: they appear along the right edge and fade
-        ctx.globalAlpha = 1 - t;
-        ctx.fillText(REACTION_EMOJI[f.id], w - 60, h * (0.25 + 0.5 * f.x));
-      } else {
-        ctx.globalAlpha = t < 0.15 ? t / 0.15 : 1 - Math.max(0, (t - 0.7) / 0.3);
-        ctx.fillText(REACTION_EMOJI[f.id], f.x * w + Math.sin(t * 6 + f.x * 10) * 18 + f.drift * t, h - 40 - t * (h - 120));
+      const frame = sampleReactionFrame(f.id, t, f.seed, this.reduced);
+      if (frame.alpha <= 0.01) continue;
+
+      const px = this.reduced ? w - 60 : f.x * w + frame.offsetX + f.drift * t;
+      const py = this.reduced ? h * (0.25 + 0.5 * f.x) : h - 42 - frame.offsetYFactor * (h - 130);
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(frame.rotationRad);
+      ctx.scale(frame.scaleX, frame.scaleY);
+      ctx.globalAlpha = frame.alpha;
+      ctx.shadowColor = frame.glowColor;
+      ctx.shadowBlur = frame.shadowBlur;
+      ctx.fillText(REACTION_EMOJI[f.id], 0, 0);
+
+      if (frame.sparkleAlpha > 0.05) {
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = frame.alpha * frame.sparkleAlpha;
+        ctx.fillStyle = f.id === 'star' ? '#FFE57F' : '#FF7CE5';
+        const s = frame.sparkleSpread;
+        for (let i = 0; i < 4; i += 1) {
+          const ang = f.seed * 6.28 + i * (Math.PI / 2) + t * 2.5;
+          const sx = Math.cos(ang) * s;
+          const sy = Math.sin(ang) * s;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
+      ctx.restore();
     }
     ctx.restore();
     return true;

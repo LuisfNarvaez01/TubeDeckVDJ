@@ -49,6 +49,7 @@ export interface SongRequestsModule {
   clearChat: () => SongRequestsSnapshot;
   resetChat: () => SongRequestsSnapshot;
   setRemoteLock: (locked: boolean) => SongRequestsSnapshot;
+  unlockSeats: (table?: string) => SongRequestsSnapshot;
   reportQueueState: (snapshot: CloudQueueSnapshot) => void;
   checkDayRollover: (nowMs?: number) => boolean;
   start: () => void;
@@ -128,7 +129,8 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
     local: local.getStatus(),
     requests: hub.getRequests(),
     chat: cloud.getChat(),
-    desk: { ...hub.getDesk(), posLinked: cloud.posLinked() }
+    desk: { ...hub.getDesk(), posLinked: cloud.posLinked() },
+    lockedSeats: gateway.listLockedSeats()
   });
 
   let applying: Promise<void> = Promise.resolve();
@@ -178,7 +180,17 @@ export function createSongRequestsModule(deps: SongRequestsModuleDeps): SongRequ
       hub.setRemoteLock(locked);
       return snapshot();
     },
+    unlockSeats: (table) => {
+      gateway.unlockSeats(table);
+      emit();
+      return snapshot();
+    },
     reportQueueState: (queueSnapshot) => {
+      const ids = [
+        ...(queueSnapshot.nowPlaying?.trackId ? [queueSnapshot.nowPlaying.trackId] : []),
+        ...queueSnapshot.upNext.map((item) => item.trackId)
+      ].filter((v): v is string => typeof v === 'string' && v.length > 0);
+      hub.setQueuedVideoIds(ids);
       cloud.reportQueueState(queueSnapshot);
     },
     checkDayRollover: (nowMs?: number) => cloud.checkDayRollover(nowMs),

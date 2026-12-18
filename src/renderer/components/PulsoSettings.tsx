@@ -196,6 +196,45 @@ export function PulsoSettings(): ReactElement {
                     );
                   })}
                 </div>
+
+                <div className="mt-1 border-t border-white/[0.06] pt-2 grid gap-2">
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-ink-soft">
+                    <span>Avisar a clientes cuando inicie este horario</span>
+                    <input
+                      type="checkbox"
+                      aria-label={`Avisar a clientes en ${slot.label}`}
+                      checked={Boolean(slot.guestNoticeEnabled)}
+                      onChange={(e) => pulso.updateScheduleSlot(slot.id, { guestNoticeEnabled: e.target.checked })}
+                      className="accent-live focus-visible:outline-2 focus-visible:outline-live"
+                    />
+                  </label>
+                  {slot.guestNoticeEnabled ? (
+                    <div className="grid gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={60}
+                        aria-label={`Título del aviso para ${slot.label}`}
+                        value={slot.guestNoticeTitle ?? ''}
+                        onChange={(e) => pulso.updateScheduleSlot(slot.id, { guestNoticeTitle: e.target.value })}
+                        placeholder="Ej. ¡Empieza el baile!"
+                        className={`${inputClass} w-full text-[11px]`}
+                      />
+                      <input
+                        type="text"
+                        maxLength={140}
+                        aria-label={`Mensaje del aviso para ${slot.label}`}
+                        value={slot.guestNoticeBody ?? ''}
+                        onChange={(e) => pulso.updateScheduleSlot(slot.id, { guestNoticeBody: e.target.value })}
+                        placeholder="Ej. Pide tu salsa, merengue o bachata favorita"
+                        className={`${inputClass} w-full text-[11px]`}
+                      />
+                      <p className="text-[10px] text-faint">
+                        Accesos rápidos en el celular:{' '}
+                        {slot.genres.map((g) => GENRE_LABELS[g]).join(' · ')}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
               </div>
             ))}
           </div>

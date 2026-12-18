@@ -106,7 +106,7 @@ describe('the booth: DJ present or not', () => {
   it('the POS approves (queued like a DJ approval) or rejects, only while no DJ is in the booth', async () => {
     const { hub, relay, phone, engine, bridge, snapshot } = await linkedBooth();
     await phone('r1', { client: 'phone-aaaaaaa1', table: '4', guest: 'Ana', query: 'aa' });
-    await phone('r2', { client: 'phone-aaaaaaa2', table: '5', query: 'bb' });
+    await phone('r2', { client: 'phone-aaaaaaa2', table: '5', guest: 'Luis', query: 'bb' });
     const [r1, r2] = hub.getRequests();
 
     relay.push({ t: 'decide', id: r1.externalId, action: 'approve', by: 'Caja' });
@@ -133,14 +133,14 @@ describe('the booth: DJ present or not', () => {
     relay.push({ t: 'autopilot', rules: { enabled: true, maxPerHour: 10, maxPerTable: 2, skipOnLoadError: true } });
     await flush();
     let n = 0;
-    for (const q of ['aa', 'bb', 'cc']) await phone(`r${n}`, { client: `phone-aaaaaaa${n++}`, guest: 'Ana', query: q });
+    for (const q of ['aa', 'bb', 'cc']) await phone(`r${n}`, { client: `phone-aaaaaaa${n++}`, table: '4', guest: 'Ana', query: q });
     await bridge.sync(snapshot());
-    // No table: the limit counts the guest's name
+    // Per-table limit applies to the locked table
     expect(hub.getRequests().map((r) => r.state)).toEqual(['queued', 'queued', 'pending']);
 
     // The DJ is back: their own setting (off) applies again
     hub.setDjPresent(true);
-    await phone('r9', { client: 'phone-aaaaaaa9', table: '8', query: 'dd' });
+    await phone('r9', { client: 'phone-aaaaaaa9', table: '8', guest: 'Luis', query: 'dd' });
     await bridge.sync(snapshot());
     expect(hub.getRequests().at(-1)!.state).toBe('pending');
   });

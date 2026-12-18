@@ -39,7 +39,9 @@ import type {
   NetworkStatus,
   YouTubeTrack,
   YtDlpStatus,
+  GuestMoment,
   GuestPageSettings,
+  RequestPendingReason,
   LocalRequestSettings,
   NowPlayingInfo,
   UpNextInfo,
@@ -198,6 +200,12 @@ export interface TubeDeckAPI {
   setDjPresent: (present: boolean) => Promise<Result<SongRequestsSnapshot>>;
   /** Locks remote control (`ctl`) from the Lantify POS cash register. */
   setRemoteLock: (locked: boolean) => Promise<Result<SongRequestsSnapshot>>;
+  /** Unlocks a guest table/name binding (or all bindings when table is omitted). */
+  unlockRequestSeats: (table?: string) => Promise<Result<SongRequestsSnapshot>>;
+  /** Marks why a request remained pending instead of auto-approving. */
+  markRequestPendingReason: (id: string, reason: RequestPendingReason) => Promise<Result<void>>;
+  /** Updates the active Pulso musical moment shown to guests. */
+  setRequestsMoment: (moment: GuestMoment | null) => Promise<Result<void>>;
   /** DJ clears all chat history in booth and notifies Lantify POS (`chatreset`). */
   resetRequestChat: () => Promise<Result<SongRequestsSnapshot>>;
   /** Sends the latest queue snapshot for Lantify POS (`t: 'queue'`). */
@@ -363,6 +371,9 @@ const api: TubeDeckAPI = {
   unregisterCloudRequests: () => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_REQUESTS_UNREGISTER),
   setDjPresent: (present) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_DJ_PRESENT, present),
   setRemoteLock: (locked) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_REMOTE_LOCK, locked),
+  unlockRequestSeats: (table) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_UNLOCK_SEATS, table),
+  markRequestPendingReason: (id, reason) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_MARK_PENDING_REASON, { id, reason }),
+  setRequestsMoment: (moment) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_SET_MOMENT, moment),
   resetRequestChat: () => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_CHAT_RESET),
   reportCloudQueueState: (snapshot) => ipcRenderer.invoke(IPC_CHANNELS.REQUESTS_QUEUE_STATE, snapshot),
   onCloudCtlCommand: (cb) => subscribeChannel(IPC_CHANNELS.REQUESTS_CTL_COMMAND, cb),

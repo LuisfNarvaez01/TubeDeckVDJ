@@ -368,6 +368,18 @@ export type SongRequestState = 'searching' | 'pending' | 'queued' | 'playing' | 
 
 /** Automatic rejection codes; a DJ rejection carries the DJ's short text or `DJ_DECLINED`. */
 export type SongRequestRejectCode = 'NO_MATCH' | 'ALREADY_PLAYED' | 'DJ_DECLINED';
+export type RequestPendingReason = 'limit_table' | 'limit_hour' | 'manual';
+
+export interface GuestMoment {
+  title: string;
+  body: string;
+  genres: string[];
+}
+
+export interface LockedSeatSummary {
+  table: string;
+  guest: string;
+}
 
 export interface SongRequest {
   /** Unique inside Proyecta: `<origin>:<externalId>`. */
@@ -389,6 +401,8 @@ export interface SongRequest {
   /** The song that went to the queue. */
   chosenVideoId?: string;
   rejectReason?: string;
+  /** Why a request stayed pending instead of auto-approving. */
+  pendingReason?: RequestPendingReason;
   /** Approved from Lantify POS while no DJ was in the booth (name of who approved). */
   approvedBy?: string;
 }
@@ -519,6 +533,8 @@ export interface SongRequestsSnapshot {
   /** DJ ↔ Lantify POS messages (only when linked to a business). */
   chat: ChatMessage[];
   desk: DeskState;
+  /** Currently locked guest table/name pairs (optional for older snapshots). */
+  lockedSeats?: LockedSeatSummary[];
 }
 
 /** A song a guest can pick on the phone page (already filtered like the radio). */
@@ -539,6 +555,7 @@ export interface GuestRequestView {
   artist?: string;
   thumbnailUrl?: string;
   reason?: string;
+  pendingReason?: RequestPendingReason;
   /** Only while `queued`: 1 = the next song; `ahead` = songs before it. */
   position?: number;
   ahead?: number;

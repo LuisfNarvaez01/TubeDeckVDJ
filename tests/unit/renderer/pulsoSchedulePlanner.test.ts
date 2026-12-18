@@ -4,6 +4,7 @@ import { QueueAndAutomixEngine } from '../../../src/renderer/dj/QueueAndAutomixE
 import { pickBest, scoreCandidate } from '../../../src/renderer/dj/automix/scoreCandidate';
 import {
   GENRE_SEARCH_QUERIES,
+  buildGuestMomentFromSlot,
   SELECTABLE_PULSO_GENRES,
   chooseScheduledNextGenre,
   createDefaultBarSchedule,
@@ -226,5 +227,39 @@ describe('Pulso schedulePlanner & smart scoring', () => {
       expect(/\b(mix|playlist|top\s*hits|compilaci[oó]n)\b/i.test(q)).toBe(false);
       expect(/\b(mix|playlist|top\s*hits)\b/i.test(GENRE_SEARCH_QUERIES[genre])).toBe(false);
     }
+  });
+
+  it('builds a guest-facing moment only when guestNoticeEnabled is true on an enabled slot', () => {
+    expect(buildGuestMomentFromSlot(null)).toBeNull();
+    expect(
+      buildGuestMomentFromSlot({
+        id: 's1',
+        label: 'Baile',
+        startMinute: 21 * 60,
+        endMinute: 0,
+        genres: ['salsa', 'merengue'],
+        enabled: true,
+        guestNoticeEnabled: false,
+        guestNoticeTitle: '¡Empieza el baile!'
+      })
+    ).toBeNull();
+
+    expect(
+      buildGuestMomentFromSlot({
+        id: 's2',
+        label: 'Baile',
+        startMinute: 21 * 60,
+        endMinute: 0,
+        genres: ['salsa', 'merengue', 'bachata'],
+        enabled: true,
+        guestNoticeEnabled: true,
+        guestNoticeTitle: '¡Empieza el baile!',
+        guestNoticeBody: 'Pide tu salsa o merengue favorito.'
+      })
+    ).toEqual({
+      title: '¡Empieza el baile!',
+      body: 'Pide tu salsa o merengue favorito.',
+      genres: ['Salsa', 'Merengue', 'Bachata']
+    });
   });
 });

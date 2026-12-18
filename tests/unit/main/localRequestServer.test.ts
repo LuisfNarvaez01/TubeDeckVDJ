@@ -102,9 +102,9 @@ describe('LocalRequestServer ("Solo red del local")', () => {
 
   it('a video id that was never offered falls back to the free text, or is refused', async () => {
     const { post } = await setup();
-    const forged = await post({ client: CLIENT, videoId: 'zzzzzzzzzzz' });
+    const forged = await post({ client: CLIENT, table: '7', guest: 'Ana', videoId: 'zzzzzzzzzzz' });
     expect(forged.status).toBe(400);
-    const free = await post({ client: CLIENT, videoId: 'zzzzzzzzzzz', query: 'bichota' });
+    const free = await post({ client: CLIENT, table: '7', guest: 'Ana', videoId: 'zzzzzzzzzzz', query: 'bichota' });
     expect(free.status).toBe(201);
     await flush();
   });
@@ -112,12 +112,12 @@ describe('LocalRequestServer ("Solo red del local")', () => {
   it('limits each phone: cooldown between requests', async () => {
     let now = 1_000_000;
     const { post } = await setup({ now: () => now });
-    expect((await post({ client: CLIENT, query: 'bichota' })).status).toBe(201);
-    const second = await post({ client: CLIENT, query: 'bichota' });
+    expect((await post({ client: CLIENT, table: '7', guest: 'Ana', query: 'bichota' })).status).toBe(201);
+    const second = await post({ client: CLIENT, table: '7', guest: 'Ana', query: 'bichota' });
     expect(second.status).toBe(429);
     expect(((await second.json()) as { error: string }).error).toMatch(/Espera \d+ s/);
     now += 31_000;
-    expect((await post({ client: CLIENT, query: 'bichota' })).status).toBe(201);
+    expect((await post({ client: CLIENT, table: '7', guest: 'Ana', query: 'bichota' })).status).toBe(201);
   });
 
   it('rejects bodies over 2 KB and empty songs', async () => {

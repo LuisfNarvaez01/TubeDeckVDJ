@@ -10,9 +10,11 @@ import { googleReviewSchema, parseGoogleReviewUrl } from '../../shared/googleRev
 import type {
   AutopilotRules,
   DeskState,
+  GuestMoment,
   GuestPageSettings,
   GuestRequestView,
   NowPlayingInfo,
+  RequestPendingReason,
   SongRequest,
   SongRequestDecision,
   SongRequestMode,
@@ -65,6 +67,8 @@ export function guestReasonText(reason: string | undefined): string {
       return 'No encontramos esa canción. Prueba con el artista y el título.';
     case 'ALREADY_PLAYED':
       return 'Esa canción ya sonó hace poco o ya está en la lista.';
+    case 'CLIENT_CANCELLED':
+      return 'Cancelado por ti.';
     case 'DJ_DECLINED':
     case undefined:
     case '':
@@ -188,10 +192,13 @@ export class SongRequestsService {
   private upNext: UpNextInfo | null = null;
   /** Request ids in queue order (first = next), as the renderer reports them. */
   private queueOrder: string[] = [];
+  private queuedVideoIds: string[] = [];
+  private activeMoment: GuestMoment | null = null;
   private matching: Promise<void> | null = null;
   private retryTimer: unknown = null;
   private readonly modeListeners: Array<(mode: SongRequestMode) => void> = [];
   private readonly pageListeners: Array<(page: GuestPageSettings) => void> = [];
+  private readonly momentListeners: Array<(moment: GuestMoment | null) => void> = [];
   private readonly changeListeners: Array<() => void> = [];
   private djPresent: boolean;
   private autopilot: AutopilotRules;
@@ -259,6 +266,80 @@ export class SongRequestsService {
   /** Any change (requests, booth, page). Connectors use it to keep the relay up to date. */
   onChange(listener: () => void): void {
     this.changeListeners.push(listener);
+  }
+
+  onMomentChange(listener: (moment: GuestMoment | null) => void): void {
+    this.momentListeners.push(listener);
+  }
+
+  setMoment(moment: GuestMoment | null): void {
+    const clean = moment
+      ? {
+          title: moment.title.trim().slice(0, 60),
+          body: moment.body.trim().slice(0, 140),
+          genres: moment.genres.map((g) => g.trim().slice(0, 32)).filter(Boolean).slice(0, 8)
+        }
+      : null;
+    const same =
+      (clean === null && this.activeMoment === null) ||
+      (clean !== null &&
+        this.activeMoment !== null &&
+        clean.title === this.activeMoment.title &&
+        clean.body === this.activeMoment.body &&
+        clean.genres.length === this.activeMoment.genres.length &&
+        clean.genres.every((g, i) => g === this.activeMoment?.genres[i]));
+    if (same) return;
+    this.activeMoment = clean;
+    for (const l of this.momentListeners) l(this.getMoment());
+    this.emit();
+  }
+
+  getMoment(): GuestMoment | null {
+    return this.activeMoment
+      ? { title: this.activeMoment.title, body: this.activeMoment.body, genres: [...this.activeMoment.genres] }
+      : null;
+  }
+
+  setQueuedVideoIds(ids: string[]): void {
+    const clean = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))].slice(0, 120);
+    if (clean.length === this.queuedVideoIds.length && clean.every((id, i) => id === this.queuedVideoIds[i])) return;
+    this.queuedVideoIds = clean;
+  }
+
+  getQueuedVideoIds(): string[] {
+    return [...this.queuedVideoIds];
+  }
+
+  markPendingReason(id: string, reason: RequestPendingReason): void {
+    const req = this.requests.find((x) => x.id === id);
+    if (!req || req.state !== 'pending' || req.pendingReason === reason) return;
+    req.pendingReason = reason;
+    this.persist();
+    this.emit();
+  }
+
+  /** Number of non-rejected requests from this table accepted/open in the last hour. */
+  tableUsedLastHour(origin: SongRequestOrigin, table: string, nowMs = this.now()): number {
+    const key = table.trim().toLowerCase();
+    if (!key) return 0;
+    const cutoff = nowMs - 60 * 60 * 1000;
+    return this.requests.filter(
+      (r) =>
+        r.origin === origin &&
+        r.table.trim().toLowerCase() === key &&
+        r.state !== 'rejected' &&
+        r.receivedAtMs >= cutoff
+    ).length;
+  }
+
+  /** Cancels a guest's own request while it is still searching or pending. */
+  cancelByGuest(origin: SongRequestOrigin, externalId: string): boolean {
+    const req = this.requests.find((x) => x.origin === origin && x.externalId === externalId);
+    if (!req || (req.state !== 'pending' && req.state !== 'searching')) return false;
+    this.reject(req, 'CLIENT_CANCELLED');
+    this.persist();
+    this.emit();
+    return true;
   }
 
   // ---------------------------------------------------------------- the booth
@@ -331,6 +412,7 @@ export class SongRequestsService {
       v.thumbnailUrl = shown.thumbnailUrl;
     }
     if (r.state === 'rejected') v.reason = guestReasonText(r.rejectReason);
+    if (r.state === 'pending' && r.pendingReason) v.pendingReason = r.pendingReason;
     if (r.state === 'queued') {
       const idx = this.queueOrder.indexOf(r.id);
       if (idx >= 0) {

@@ -13,6 +13,30 @@ export interface PulsoScheduleSlot {
   /** Optional energy profile override while this schedule block is active. */
   energyProfile?: EnergyProfile;
   enabled: boolean;
+  /** Optional guest-facing banner and quick genre chips on the QR page while active. */
+  guestNoticeEnabled?: boolean;
+  guestNoticeTitle?: string;
+  guestNoticeBody?: string;
+}
+
+export interface GuestSlotMoment {
+  title: string;
+  body: string;
+  genres: string[];
+}
+
+/** Builds the guest-facing moment banner for an active schedule slot, or null when disabled. */
+export function buildGuestMomentFromSlot(slot: PulsoScheduleSlot | null | undefined): GuestSlotMoment | null {
+  if (!slot || !slot.enabled || !slot.guestNoticeEnabled) return null;
+  const genres = slot.genres
+    .map((g) => GENRE_LABELS[g] ?? g)
+    .filter((g) => g.length > 0 && g !== 'Mix')
+    .slice(0, 6);
+  const title = (slot.guestNoticeTitle ?? '').trim().slice(0, 60) || slot.label.trim().slice(0, 60);
+  if (!title) return null;
+  const fallbackBody = genres.length > 0 ? `Pide ${genres.slice(0, 3).join(', ')}` : '';
+  const body = (slot.guestNoticeBody ?? '').trim().slice(0, 140) || fallbackBody;
+  return { title, body, genres };
 }
 
 export const SELECTABLE_PULSO_GENRES: Exclude<Genre, 'otros'>[] = [
@@ -301,6 +325,11 @@ export function sanitizeScheduleSlots(raw: unknown): PulsoScheduleSlot[] {
       ? (obj.energyProfile as EnergyProfile)
       : undefined;
     const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : true;
+    const guestNoticeEnabled = typeof obj.guestNoticeEnabled === 'boolean' ? obj.guestNoticeEnabled : undefined;
+    const guestNoticeTitle =
+      typeof obj.guestNoticeTitle === 'string' ? obj.guestNoticeTitle.trim().slice(0, 60) : undefined;
+    const guestNoticeBody =
+      typeof obj.guestNoticeBody === 'string' ? obj.guestNoticeBody.trim().slice(0, 140) : undefined;
 
     out.push({
       id,
@@ -309,7 +338,10 @@ export function sanitizeScheduleSlots(raw: unknown): PulsoScheduleSlot[] {
       endMinute,
       genres,
       ...(energyProfile ? { energyProfile } : {}),
-      enabled
+      enabled,
+      ...(guestNoticeEnabled !== undefined ? { guestNoticeEnabled } : {}),
+      ...(guestNoticeTitle ? { guestNoticeTitle } : {}),
+      ...(guestNoticeBody ? { guestNoticeBody } : {})
     });
   });
   return out;
@@ -324,7 +356,10 @@ export function createDefaultBarSchedule(): PulsoScheduleSlot[] {
       endMinute: 21 * 60,
       genres: ['vallenato', 'popular', 'pop-latino'],
       energyProfile: 'warmup',
-      enabled: true
+      enabled: true,
+      guestNoticeEnabled: false,
+      guestNoticeTitle: '¡Tardeo en vivo!',
+      guestNoticeBody: 'Pide tu vallenato, popular o pop latino favorito.'
     },
     {
       id: 'bar-fiesta',
@@ -333,7 +368,10 @@ export function createDefaultBarSchedule(): PulsoScheduleSlot[] {
       endMinute: 0,
       genres: ['salsa', 'merengue', 'bachata'],
       energyProfile: 'auto',
-      enabled: true
+      enabled: true,
+      guestNoticeEnabled: false,
+      guestNoticeTitle: '¡Empieza el baile!',
+      guestNoticeBody: 'Pide tu salsa, merengue o bachata favorita.'
     },
     {
       id: 'bar-pico',
@@ -342,7 +380,10 @@ export function createDefaultBarSchedule(): PulsoScheduleSlot[] {
       endMinute: 3 * 60,
       genres: ['reggaeton', 'champeta', 'electronica'],
       energyProfile: 'peak',
-      enabled: true
+      enabled: true,
+      guestNoticeEnabled: false,
+      guestNoticeTitle: '¡Hora loca!',
+      guestNoticeBody: 'Pide reggaetón, champeta o electrónica para prender la pista.'
     }
   ];
 }

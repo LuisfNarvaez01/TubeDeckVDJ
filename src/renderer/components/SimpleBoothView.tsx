@@ -360,7 +360,7 @@ export function SimpleBoothView({
   return (
     <main
       aria-label="Vista sencilla"
-      className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,64fr)_minmax(310px,36fr)]"
+      className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,60fr)_minmax(340px,40fr)]"
     >
       {/* Left Column (~64%): Sonando ahora + Buscador/Sugeridas */}
       <div className="flex min-h-0 min-w-0 flex-col gap-3">
