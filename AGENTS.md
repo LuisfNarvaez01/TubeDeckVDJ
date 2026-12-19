@@ -23,7 +23,7 @@
 - **Cuenta y licencia:** se entra con la cuenta de Lantify (usuario o correo y contraseña). La licencia es un JWS Ed25519. El plan `proyecta` es solo Proyecta; los demás planes son del POS.
 - **Usuario:** Luis, en Colombia. Todo texto visible va en **español de Colombia**, corto y claro.
 - **Publicación:** repo GitHub `LuisfNarvaez01/TubeDeckVDJ`, instalador `Proyecta-Setup-X.Y.Z.exe` con autoactualización (`electron-updater`).
-- **Versión actual:** **3.11.0** (18 dic 2026).
+- **Versión actual:** **3.11.1** (18 dic 2026).
 
 ## 3. Stack
 
@@ -143,6 +143,18 @@ Antes de tocar la UI, leer `PRODUCT.md`, `DESIGN.md` y `.impeccable/surfaces/src
 ## 9. Bitácora (la más reciente arriba)
 
 Formato: `### AAAA-MM-DD · herramienta · versión/rama` y luego 3 a 8 viñetas: qué cambió (archivos), qué falta y cualquier **Pendiente para Lantify**.
+
+### 2026-12-18 · Antigravity · Proyecta 3.11.1 · publicación · cierre de integración nube (cancelación propia, `pendingReason` y sync de `info`)
+- **Soporte `op:'cancel'` y deduplicación de `info` (`src/main/services/CloudMusicConnector.ts`):** `onGuestRequest` ahora atiende `{ t:'req', rid, op:'cancel', id, clientKey }` delegando en `gateway.cancel('cloud', ...)`; se unificó la suscripción a `hub.onInfoChange(() => this.sendInfo())` y se deduplica `sendInfo()` con `lastSentInfoJson` (reseteado al reconectar en `ready`).
+- **Push de `pendingReason` y cambios de límites/cola (`src/main/services/SongRequestsService.ts`):** agregado `'PENDING'` a `RequestStatusUpdate['status']`; `markPendingReason` ahora reporta al conector para actualizar la vista en la nube; nuevo `onInfoChange` disparado desde `setPageSettings`, `setMoment`, `setQueuedVideoIds`, `setPrefs`, `setDjPresent` y `setAutopilot`.
+- **Página del cliente (`src/main/services/localRequestPage.ts`):** el `DELETE` de cancelación ahora envía `?client=<id>` (requerido por la nube ya desplegada `878f4684`), y `renderLimits` muestra `máx X/h` cuando `tableUsedLastHour` no viene en `info` (nube) en vez de `0/X/h` (conservando los 3 marcadores intocables y cero `innerHTML`).
+- **Contrato y pruebas (`docs/integraciones/lantify-musica.md`, `cloudMusicConnector.test.ts`, `localRequestPage.test.ts`):** documentada la fila `op:'cancel'` y aclarado que `limits` en la nube solo lleva los campos del local; nuevas pruebas para `op:'cancel'` (200/403), push de `pendingReason`, sync deduplicado de `info` y `?client=` en `DELETE`.
+- **Verificación:** `npm run typecheck`, `npm run build` y suite unitaria en verde.
+- **Pendiente para Lantify:** copiar el ajuste de `localRequestPage.ts` (`?client=` en `DELETE` y texto `máx X/h` en `renderLimits`) a `cloud/api-worker/src/musicPage.ts` y copiar `docs/integraciones/lantify-musica.md` (con la fila `op:'cancel'`).
+
+### 2026-12-18 · Claude Code · Lantify nube para Proyecta 3.11.0 · desplegada
+- **Hecho (commit `3df45bb` en `feat/v4` de pos-system):** `GUEST_HTML`, `GUEST_CSS` y `GUEST_JS` de 3.11.0 copiados tal cual a `cloud/api-worker/src/musicPage.ts`; `docs/integraciones/lantify-musica.md` copiado (idéntico); `music.ts` deja pasar limpios `limits` (solo los campos del local: los de un celular como `lockedSeat` u `openByClient` no van a la `info` compartida), `moment` (60/140/8×32), `queuedVideoIds` (≤ 200 ids válidos) y `pendingReason`; cancelar con `DELETE /api/requests/:id?client=` o `POST /api/requests/:id/cancel {client}` solo si el pedido es del mismo `client` y está `pending`/`searching`, reenviado al PC como `{ t:'req', op:'cancel', id, clientKey }`. Un Proyecta que responde 400 «operación desconocida» se muestra como 501 con texto claro. Pruebas en `tests/cloud-music.test.ts` (43 en verde) y typecheck de la nube en verde.
+- **Desplegada** con el OK de Luis (versión del Worker `878f4684`). Falta en Proyecta para que cancelar funcione por internet: la página debe mandar `?client=` al cancelar y `CloudMusicConnector` debe atender `op:'cancel'` (más esa línea en el contrato, en los dos repos).
 
 ### 2026-12-18 · Antigravity · Proyecta 3.11.0 · publicación · mejoras de clientes, momentos Pulso, emojis animados, Vista Sencilla y cola
 - **Vista Sencilla y "Poner como siguiente" (`QueueAndAutomixEngine.ts`, `App.tsx`, `SearchBrowserTab.tsx`, `LocalLibraryTab.tsx`, `SuggestionsTab.tsx`):** agregado `promoteToNext(queueId, inactiveDeck?)` para devolver a `pending` el ítem precargado en el otro deck y liberar su claim (incluso `MANUAL_DECK_CLAIM`), colocando la canción elegida realmente en índice `0`; `App.tsx` cancela cargas en vuelo y limpia el deck inactivo desalojado; botón compacto **Siguiente** habilitado en `simpleMode` en las 3 pestañas.

@@ -543,9 +543,11 @@ export const GUEST_JS = `(function () {
     var maxOpen = typeof lim.maxOpenPerClient === 'number' ? lim.maxOpenPerClient : 3;
     var openNow = typeof lim.openByClient === 'number' ? lim.openByClient : mine.filter(function (r) { return r.state !== 'played' && r.state !== 'rejected'; }).length;
     var maxTable = typeof lim.maxPerTable === 'number' ? lim.maxPerTable : 0;
-    var usedTable = typeof lim.tableUsedLastHour === 'number' ? lim.tableUsedLastHour : 0;
+    var hasTableUsage = typeof lim.tableUsedLastHour === 'number';
     pill.textContent = maxTable > 0
-      ? openNow + '/' + maxOpen + ' pedidos · ' + usedTable + '/' + maxTable + '/h'
+      ? hasTableUsage
+        ? openNow + '/' + maxOpen + ' pedidos · ' + lim.tableUsedLastHour + '/' + maxTable + '/h'
+        : openNow + '/' + maxOpen + ' pedidos · máx ' + maxTable + '/h'
       : openNow + '/' + maxOpen + ' pedidos';
     show(pill, true);
     if (typeof lim.cooldownLeftSec === 'number' && lim.cooldownLeftSec > 0 && lim.cooldownLeftSec > cooldownLeft()) {
@@ -736,7 +738,7 @@ export const GUEST_JS = `(function () {
         cancelBtn.type = 'button'; cancelBtn.className = 'm-cancel'; cancelBtn.textContent = 'Cancelar';
         cancelBtn.addEventListener('click', function () {
           cancelBtn.disabled = true;
-          api('requests/' + r.id, { method: 'DELETE' }).then(function (updated) {
+          api('requests/' + r.id + '?client=' + encodeURIComponent(client), { method: 'DELETE' }).then(function (updated) {
             for (var i = 0; i < mine.length; i++) if (mine[i].id === r.id) {
               mine[i] = Object.assign({}, mine[i], updated, { state: 'rejected', reason: 'Cancelado por ti.' });
             }

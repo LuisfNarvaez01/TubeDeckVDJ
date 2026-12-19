@@ -112,7 +112,7 @@ export interface SettingsStore {
 
 /** What a connector reports back for a request it brought in. */
 export interface RequestStatusUpdate {
-  status: 'QUEUED' | 'PLAYING' | 'PLAYED' | 'REJECTED';
+  status: 'PENDING' | 'QUEUED' | 'PLAYING' | 'PLAYED' | 'REJECTED';
   title?: string;
   artist?: string;
   videoId?: string;
@@ -199,6 +199,7 @@ export class SongRequestsService {
   private readonly modeListeners: Array<(mode: SongRequestMode) => void> = [];
   private readonly pageListeners: Array<(page: GuestPageSettings) => void> = [];
   private readonly momentListeners: Array<(moment: GuestMoment | null) => void> = [];
+  private readonly infoListeners: Array<() => void> = [];
   private readonly changeListeners: Array<() => void> = [];
   private djPresent: boolean;
   private autopilot: AutopilotRules;
@@ -255,12 +256,22 @@ export class SongRequestsService {
     this.page = parsed;
     this.settings.setSetting(SETTING_PAGE, this.page);
     for (const l of this.pageListeners) l(this.page);
+    this.emitInfo();
     this.emit();
     return this.getPageSettings();
   }
 
   onPageChange(listener: (page: GuestPageSettings) => void): void {
     this.pageListeners.push(listener);
+  }
+
+  /** Fires whenever anything exposed in guest `info` changes (page, moment, limits, queuedVideoIds, booth rules). */
+  onInfoChange(listener: () => void): void {
+    this.infoListeners.push(listener);
+  }
+
+  private emitInfo(): void {
+    for (const l of this.infoListeners) l();
   }
 
   /** Any change (requests, booth, page). Connectors use it to keep the relay up to date. */
@@ -291,6 +302,7 @@ export class SongRequestsService {
     if (same) return;
     this.activeMoment = clean;
     for (const l of this.momentListeners) l(this.getMoment());
+    this.emitInfo();
     this.emit();
   }
 
@@ -304,6 +316,7 @@ export class SongRequestsService {
     const clean = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))].slice(0, 120);
     if (clean.length === this.queuedVideoIds.length && clean.every((id, i) => id === this.queuedVideoIds[i])) return;
     this.queuedVideoIds = clean;
+    this.emitInfo();
   }
 
   getQueuedVideoIds(): string[] {
@@ -314,6 +327,7 @@ export class SongRequestsService {
     const req = this.requests.find((x) => x.id === id);
     if (!req || req.state !== 'pending' || req.pendingReason === reason) return;
     req.pendingReason = reason;
+    this.report(req, { status: 'PENDING' });
     this.persist();
     this.emit();
   }
@@ -356,6 +370,7 @@ export class SongRequestsService {
     if (present === this.djPresent) return;
     this.djPresent = present;
     this.persistDesk();
+    this.emitInfo();
     this.emit();
   }
 
@@ -370,6 +385,7 @@ export class SongRequestsService {
   setAutopilot(raw: unknown): AutopilotRules {
     this.autopilot = cleanAutopilot(raw);
     this.persistDesk();
+    this.emitInfo();
     this.emit();
     return { ...this.autopilot };
   }
@@ -452,6 +468,7 @@ export class SongRequestsService {
   setPrefs(patch: Partial<SongRequestPrefs>): SongRequestPrefs {
     this.prefs = SongRequestPrefsSchema.parse({ ...this.prefs, ...patch });
     this.settings.setSetting(SETTING_PREFS, this.prefs);
+    this.emitInfo();
     this.emit();
     return this.getPrefs();
   }

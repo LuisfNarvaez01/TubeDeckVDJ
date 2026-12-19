@@ -221,3 +221,63 @@ describe('promo in the cloud info', () => {
   });
 });
 
+describe('cloud cancel, pendingReason and info sync (3.11.0)', () => {
+  it('handles op: cancel for owner (200) and refuses another client (403)', async () => {
+    const { cloud, connected, hub } = setup();
+    await cloud.register();
+    const s = await connected();
+    s.push({ t: 'req', rid: 's1', op: 'search', q: 'bichota' });
+    await flush();
+    s.push({
+      t: 'req',
+      rid: 'r1',
+      op: 'request',
+      body: { client: 'phone-aaaaaaaa', table: '7', guest: 'Ana', videoId: RESULTS[0].videoId },
+      clientKey: 'owner-key'
+    });
+    await flush();
+    const reqId = (s.last('res') as { body: { id: string } }).body.id;
+
+    s.push({ t: 'req', rid: 'c1', op: 'cancel', id: reqId, clientKey: 'other-key' });
+    await flush();
+    expect(s.last('res')).toMatchObject({ rid: 'c1', status: 403 });
+
+    s.push({ t: 'req', rid: 'c2', op: 'cancel', id: reqId, clientKey: 'owner-key' });
+    await flush();
+    expect(s.last('res')).toMatchObject({ rid: 'c2', status: 200, body: { state: 'rejected' } });
+    expect(hub.find('cloud', reqId)?.state).toBe('rejected');
+  });
+
+  it('pushes pendingReason view updates and deduplicated info updates for prefs/queuedVideoIds', async () => {
+    const { cloud, connected, hub } = setup();
+    await cloud.register();
+    const s = await connected();
+
+    s.push({ t: 'req', rid: 's1', op: 'search', q: 'bichota' });
+    await flush();
+    s.push({
+      t: 'req',
+      rid: 'r1',
+      op: 'request',
+      body: { client: 'phone-aaaaaaaa', table: '5', guest: 'Luis', videoId: RESULTS[0].videoId },
+      clientKey: 'k-luis'
+    });
+    await flush();
+    const req = hub.getRequests()[0];
+    hub.markPendingReason(req.id, 'limit_table');
+    expect(s.last('view')).toMatchObject({ view: { id: req.externalId, state: 'pending', pendingReason: 'limit_table' } });
+
+    const beforeInfo = s.sent.filter((f) => f.t === 'info').length;
+    hub.setPrefs({ maxPerTable: 5 });
+    expect(s.sent.filter((f) => f.t === 'info')).toHaveLength(beforeInfo + 1);
+    expect(s.last('info')).toMatchObject({ info: { limits: { maxPerTable: 5 } } });
+
+    hub.setPrefs({ maxPerTable: 5 }); // unchanged: deduplicated
+    expect(s.sent.filter((f) => f.t === 'info')).toHaveLength(beforeInfo + 1);
+
+    hub.setQueuedVideoIds([RESULTS[0].videoId]);
+    expect(s.sent.filter((f) => f.t === 'info')).toHaveLength(beforeInfo + 2);
+    expect(s.last('info')).toMatchObject({ info: { queuedVideoIds: [RESULTS[0].videoId] } });
+  });
+});
+

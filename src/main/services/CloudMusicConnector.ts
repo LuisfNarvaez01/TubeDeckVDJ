@@ -142,6 +142,7 @@ export class CloudMusicConnector implements RequestConnector {
   private lastQueueReceivedAt = 0;
   private knownQueueVersion = 0;
   private lastDesk = '';
+  private lastSentInfoJson = '';
   private lastKaraokeInfo = '';
   private lastKaraokeTurns = '';
   private qrSvg: string | null = null;
@@ -164,8 +165,7 @@ export class CloudMusicConnector implements RequestConnector {
       : null;
     this.connection = this.stored ? 'offline' : 'unregistered';
     deps.hub.registerConnector(this);
-    deps.hub.onPageChange(() => this.sendInfo());
-    deps.hub.onMomentChange(() => this.sendInfo());
+    deps.hub.onInfoChange(() => this.sendInfo());
     deps.hub.onChange(() => this.sendDesk());
     deps.karaoke?.onInfoChange(() => this.onKaraokeChange());
   }
@@ -556,6 +556,7 @@ export class CloudMusicConnector implements RequestConnector {
         }
         this.startPing();
         this.startQueueTimers();
+        this.lastSentInfoJson = '';
         this.sendInfo();
         this.sendQueueFrame();
         this.pushOpenViews();
@@ -713,13 +714,22 @@ export class CloudMusicConnector implements RequestConnector {
         ? await gateway.search(frame.q)
         : frame.op === 'request'
           ? await gateway.request('cloud', frame.body, typeof frame.clientKey === 'string' ? frame.clientKey : 'unknown')
-          : { status: 400, body: { error: 'Operación desconocida' } };
+          : frame.op === 'cancel'
+            ? gateway.cancel(
+                'cloud',
+                typeof frame.id === 'string' ? frame.id.slice(0, 64) : '',
+                typeof frame.clientKey === 'string' ? frame.clientKey : 'unknown'
+              )
+            : { status: 400, body: { error: 'Operación desconocida' } };
     this.sendRaw({ t: 'res', rid, status: reply.status, body: reply.body });
   }
 
-  /** Venue name, song on air and the next one for the page (on connect, song, queue and name changes). */
+  /** Venue name, song on air and the next one for the page (on connect, song, queue, moment, limits and name changes). */
   private sendInfo(): void {
     const info = this.deps.gateway.info('cloud');
+    const serialized = JSON.stringify(info);
+    if (serialized === this.lastSentInfoJson) return;
+    this.lastSentInfoJson = serialized;
     this.sendRaw({ t: 'info', info });
   }
 

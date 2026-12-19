@@ -28,6 +28,8 @@ describe('localRequestPage', () => {
     expect(GUEST_JS).toContain('limit_table');
     expect(GUEST_JS).toContain('limit_hour');
     expect(GUEST_JS).toContain("method: 'DELETE'");
+    expect(GUEST_JS).toContain("?client=' + encodeURIComponent(client)");
+    expect(GUEST_JS).toContain("máx ' + maxTable + '/h");
     expect(GUEST_JS).toContain("Espera ' + left + ' s");
   });
 
